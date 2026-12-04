@@ -81,7 +81,10 @@ test('menu flow lists workspace, session, then prompts the chosen session', asyn
   assert.match(sent.at(-1).text, /misc/)
   assert.equal(chat.menu.mode, 'workspaces')
   assert.equal(sent.at(-1).markdown, true)
-  assert.equal(sent.at(-1).options.keyboard.content.rows[0].buttons[0].action.data, '1')
+  const workspaceRows = sent.at(-1).options.keyboard.content.rows
+  assert.equal(workspaceRows[0].buttons[0].action.data, '1')
+  assert.match(workspaceRows[0].buttons[0].render_data.label, /^1\. /)
+  assert.equal(workspaceRows.at(-1).buttons[0].render_data.style, 0)
 
   await bridge.handleMessage(chat, '1')
   assert.match(sent.at(-1).text, /修登录/)
@@ -93,6 +96,9 @@ test('menu flow lists workspace, session, then prompts the chosen session', asyn
     .map((button) => button.action.data)
   assert.ok(sessionData.includes('0'))
   assert.ok(sessionData.includes('b'))
+  const sessionRows = sent.at(-1).options.keyboard.content.rows
+  assert.equal(sessionRows[0].buttons.length, 2)
+  assert.equal(sessionRows.at(-1).buttons[0].render_data.style, 0)
 
   await bridge.handleMessage(chat, '1')
   assert.equal(chat.sessionId, 's1')

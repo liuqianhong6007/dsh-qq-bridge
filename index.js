@@ -384,8 +384,14 @@ class QQBridge {
       lines.push(`（共 ${workspaces.length} 个工作区，仅显示前 ${shown.length} 个）`)
     }
     lines.push('回复序号选择工作区；/help 查看命令。')
-    const buttonItems = shown.map((workspace) => ({ label: workspace.title || workspace.path }))
-    await this.sendMenu(chat, lines.join('\n'), buttonItems, [{ label: '刷新', data: '/menu' }])
+    const buttonItems = shown.map((workspace, index) => ({
+      label: workspace.title || workspace.path,
+      data: String(index + 1),
+    }))
+    await this.sendMenu(chat, lines.join('\n'), buttonItems, [
+      { label: '刷新', data: '/menu' },
+      { label: '帮助', data: '/help' },
+    ])
   }
 
   async selectWorkspace(chat, index) {
@@ -443,8 +449,14 @@ class QQBridge {
       }
     }
     lines.push('回复序号进入会话；0 新建会话；b 返回工作区列表。')
-    const buttonItems = shown.map((item) => ({ label: sessionLabel(item) }))
-    await this.sendMenu(chat, lines.join('\n'), buttonItems, [{ label: '新建会话', data: '0' }, { label: '返回工作区', data: 'b' }])
+    const buttonItems = shown.map((item, index) => ({
+      label: sessionLabel(item),
+      data: String(index + 1),
+    }))
+    await this.sendMenu(chat, lines.join('\n'), buttonItems, [
+      { label: '＋ 新建会话', data: '0' },
+      { label: '↩ 返回工作区', data: 'b' },
+    ])
   }
 
   async selectSession(chat, index) {
@@ -662,11 +674,11 @@ class QQBridge {
     }
   }
 
-  button(id, label, data) {
-    const text = truncate(label, 12)
+  button(id, label, data, style = 1) {
+    const text = truncate(label, 14)
     return {
       id,
-      render_data: { label: text, visited_label: text, style: 1 },
+      render_data: { label: text, visited_label: text, style },
       action: {
         type: 2,
         permission: { type: 2 },
@@ -678,16 +690,24 @@ class QQBridge {
   }
 
   keyboard(items, controls = []) {
-    const buttons = []
-    for (const item of items) {
-      buttons.push(this.button(`b${buttons.length}`, item.label, String(buttons.length + 1)))
-    }
-    for (const control of controls) {
-      buttons.push(this.button(`b${buttons.length}`, control.label, control.data))
-    }
+    const itemButtons = items.slice(0, 8).map((item, index) => this.button(
+      `i${index}`,
+      `${index + 1}. ${item.label}`,
+      item.data ?? String(index + 1),
+      1,
+    ))
+    const controlButtons = controls.slice(0, 2).map((control, index) => this.button(
+      `c${index}`,
+      control.label,
+      control.data,
+      0,
+    ))
     const rows = []
-    for (let index = 0; index < buttons.length; index += 3) {
-      rows.push({ buttons: buttons.slice(index, index + 3) })
+    for (let index = 0; index < itemButtons.length; index += 2) {
+      rows.push({ buttons: itemButtons.slice(index, index + 2) })
+    }
+    if (controlButtons.length > 0 && rows.length < 5) {
+      rows.push({ buttons: controlButtons })
     }
     return { content: { rows: rows.slice(0, 5) } }
   }
