@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "QQ bridge",
+    "description": "Connects the official QQ Bot open platform to DSH. In a QQ private chat or a group that mentions the bot, a simple numbered menu lists DSH workspaces and their sessions; pick one and your QQ messages go to that session, with the assistant's replies sent back to QQ. Configure AppID and ClientSecret, then add the OpenIDs you trust to the allowlists (/whoami shows them). Supports /menu, /list, /new, /use, /status, /stop and /end. Approval prompts can be answered with /y or /n. Limitations: the platform delivers at most 5 passive replies per QQ message and group replies expire after 5 minutes; no image or file transfer; a group shares one session binding."
+  }
+}

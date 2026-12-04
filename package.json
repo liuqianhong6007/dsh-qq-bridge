@@ -1,0 +1,25 @@
+{
+  "name": "@local/dsh-qq-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Bridge DSH workspaces and sessions to the official QQ Bot open platform.",
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "lib",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

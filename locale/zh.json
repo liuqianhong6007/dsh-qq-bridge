@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "QQ 桥",
+    "description": "把 QQ 官方机器人开放平台接入 DSH。在 QQ 私聊或群里 @机器人 后，用编号菜单列出 DSH 工作区和会话；选择后，QQ 消息会发送到该会话，助手回复也会转发回 QQ。先填写 AppID 与 ClientSecret，再用 /whoami 获取 OpenID 并加入白名单。支持 /menu、/list、/new、/use、/status、/stop、/end，授权提示可回复 /y 或 /n。限制：平台对每条 QQ 消息最多允许 5 条被动回复，群聊被动回复窗口为 5 分钟；不支持图片和文件传输；群聊共用同一个会话绑定。"
+  }
+}

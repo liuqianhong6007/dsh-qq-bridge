@@ -1,0 +1,224 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+
+import { QQBridge, normalizeConfig } from '../index.js'
+
+function createHarness(overrides = {}) {
+  const sent = []
+  const prompts = []
+  const workspace = {
+    id: 'w1',
+    title: 'misc',
+    path: '/tmp/misc',
+    sessionIds: ['s1', 's2'],
+  }
+  const sessions = [
+    {
+      sessionId: 's1',
+      updatedAt: Date.parse('2026-12-04T10:00:00+08:00'),
+      running: false,
+      blank: false,
+      projections: { values: { title: '修登录' } },
+    },
+    {
+      sessionId: 's2',
+      updatedAt: Date.parse('2026-12-03T10:00:00+08:00'),
+      running: true,
+      blank: false,
+      projections: { values: { title: '写文档' } },
+    },
+  ]
+  const gateway = {
+    sendText: async (scope, text, options = {}) => {
+      sent.push({ scope, text, options })
+      return { id: `out-${sent.length}` }
+    },
+    start: () => Promise.resolve(),
+    stop: () => Promise.resolve(),
+  }
+  const ctx = {
+    logger: { info() {}, warn() {}, error() {} },
+    workspaceRegistry: {
+      list: () => [workspace],
+      get: (id) => (id === 'w1' ? workspace : undefined),
+    },
+    sessionController: {
+      list: async () => ({ items: sessions }),
+      create: async () => ({ sessionId: 's3' }),
+      prompt: async (request) => {
+        prompts.push(request)
+        return { accepted: true }
+      },
+      state: async () => ({ running: false, pendingInput: [] }),
+      cancel: () => ({ accepted: true }),
+    },
+    ...overrides.ctx,
+  }
+  const options = normalizeConfig({
+    appId: 'app',
+    clientSecret: 'secret',
+    ...overrides.config,
+  })
+  const bridge = new QQBridge(ctx, gateway, options)
+  const scope = { kind: 'user', openid: 'u1' }
+  const chat = overrides.createChat === false ? undefined : bridge.chat('c2c:u1', scope)
+  if (chat !== undefined) {
+    chat.inbound = { msgId: 'in-1', at: Date.now(), replies: 0, windowMs: 60 * 60 * 1000 }
+  }
+  return { bridge, gateway, ctx, options, chat, scope, sent, prompts, workspace, sessions }
+}
+
+test('menu flow lists workspace, session, then prompts the chosen session', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent, prompts } = harness
+
+  await bridge.handleMessage(chat, '你好')
+  assert.match(sent.at(-1).text, /选择工作区/)
+  assert.match(sent.at(-1).text, /misc/)
+  assert.equal(chat.menu.mode, 'workspaces')
+
+  await bridge.handleMessage(chat, '1')
+  assert.match(sent.at(-1).text, /修登录/)
+  assert.match(sent.at(-1).text, /写文档/)
+  assert.equal(chat.menu.mode, 'sessions')
+  assert.deepEqual(chat.menu.sessionIds, ['s1', 's2'])
+
+  await bridge.handleMessage(chat, '1')
+  assert.equal(chat.sessionId, 's1')
+  assert.match(sent.at(-1).text, /已进入会话/)
+
+  await bridge.handleMessage(chat, '帮我看下登录')
+  assert.equal(prompts.length, 1)
+  assert.equal(prompts[0].sessionId, 's1')
+  assert.deepEqual(prompts[0].content, [{ type: 'text', text: '帮我看下登录' }])
+  assert.match(sent.at(-1).text, /已发送/)
+})
+
+test('assistant output is buffered and sent on turn/end', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent } = harness
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, 'hi')
+
+  bridge.onSessionEvent({ id: 's1' }, {
+    type: 'assistant/message',
+    data: { message: { content: [{ type: 'text', text: '第一条' }] } },
+  })
+  bridge.onSessionEvent({ id: 's1' }, {
+    type: 'assistant/message',
+    data: { message: { content: [{ type: 'text', text: '第二条' }] } },
+  })
+  assert.equal(chat.awaiting !== undefined, true)
+
+  bridge.onSessionEvent({ id: 's1' }, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+  await chat.sendChain
+  assert.equal(chat.awaiting, undefined)
+  assert.match(sent.at(-1).text, /第一条/)
+  assert.match(sent.at(-1).text, /第二条/)
+})
+
+test('new session reuses the selected workspace', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent } = harness
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '0')
+  assert.equal(chat.sessionId, 's3')
+  assert.match(sent.at(-1).text, /已新建会话/)
+})
+
+test('unauthorized users get their OpenID back and create no chat', async () => {
+  const harness = createHarness({ config: { allowedOpenids: ['someone-else'] }, createChat: false })
+  const { bridge, sent } = harness
+  bridge.onDispatch('C2C_MESSAGE_CREATE', {
+    id: 'm-unauth',
+    author: { user_openid: 'u1' },
+    content: 'hi',
+  })
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.equal(bridge.chats.size, 0)
+  assert.equal(sent.length, 1)
+  assert.match(sent[0].text, /OpenID/)
+})
+
+test('approval request can be allowed from QQ', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent } = harness
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '1')
+
+  let outcome
+  const pending = bridge.onApproval(
+    { agent: { id: 's1' }, toolName: 'bash', reason: '需要写文件' },
+    () => Promise.resolve('unavailable'),
+  ).then((value) => {
+    outcome = value
+  })
+  await chat.sendChain
+  assert.match(sent.at(-1).text, /bash/)
+  assert.match(sent.at(-1).text, /\/y/)
+
+  await bridge.answerApproval(chat, true)
+  await pending
+  assert.equal(outcome, 'allowed-once')
+})
+
+test('approval for an unrelated session is passed to the next answerer', async () => {
+  const harness = createHarness()
+  const { bridge, chat } = harness
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '1')
+  const result = bridge.onApproval(
+    { agent: { id: 'other-session' }, toolName: 'bash' },
+    () => Promise.resolve('rejected'),
+  )
+  assert.equal(await result, 'rejected')
+})
+
+test('normalizeConfig falls back to defaults and environment secret', () => {
+  process.env.QQ_BRIDGE_TEST_SECRET = 'from-env'
+  const options = normalizeConfig({ appId: 'a', clientSecretEnv: 'QQ_BRIDGE_TEST_SECRET' })
+  assert.equal(options.clientSecret, 'from-env')
+  assert.equal(options.maxMenuItems, 8)
+  assert.equal(options.environment, 'production')
+  assert.equal(options.autoApprove, false)
+  delete process.env.QQ_BRIDGE_TEST_SECRET
+})
+
+test('group @ message routes by the group allowlist and replies in the group', async () => {
+  const harness = createHarness({
+    config: { allowedOpenids: ['u1'], allowedGroupOpenids: ['g1'] },
+    createChat: false,
+  })
+  harness.bridge.onDispatch('GROUP_AT_MESSAGE_CREATE', {
+    id: 'g-1',
+    group_openid: 'g1',
+    author: { member_openid: 'member-1' },
+    content: '你好',
+  })
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.equal(harness.bridge.chats.has('group:g1'), true)
+  assert.equal(harness.sent.at(-1).scope.kind, 'group')
+  assert.equal(harness.sent.at(-1).scope.groupOpenid, 'g1')
+  assert.match(harness.sent.at(-1).text, /选择工作区/)
+})
+
+test('group messages are ignored when only the user allowlist is configured', async () => {
+  const harness = createHarness({
+    config: { allowedOpenids: ['u1'] },
+    createChat: false,
+  })
+  harness.bridge.onDispatch('GROUP_AT_MESSAGE_CREATE', {
+    id: 'g-2',
+    group_openid: 'g1',
+    author: { member_openid: 'member-1' },
+    content: '你好',
+  })
+  await new Promise((resolve) => setTimeout(resolve, 10))
+  assert.equal(harness.bridge.chats.size, 0)
+  assert.equal(harness.sent.length, 0)
+})

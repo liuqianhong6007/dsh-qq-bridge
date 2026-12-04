@@ -1,0 +1,93 @@
+# QQ 桥（DSH 插件）
+
+通过 **QQ 官方机器人开放平台**（QQ Bot v2 / WebSocket）把 DSH 的工作区、会话和对话接到 QQ：
+
+- 在 QQ 私聊或群里 `@机器人`，用编号菜单选择工作区；
+- 再选择该工作区下的现有会话，或新建会话；
+- 之后在 QQ 里发的文字会进入该 DSH 会话，助手的回复会转发回 QQ；
+- 工具授权提示可以回复 `/y`（允许一次）或 `/n`（拒绝）。
+
+插件只使用 Host 的 `sessionController` 和 `workspaceRegistry` 服务，不修改 DSH 的会话日志格式。
+
+## 安装
+
+1. 在 [QQ 开放平台](https://q.qq.com/) 创建机器人，记录 **AppID** 和 **ClientSecret**。
+2. 在机器人后台开通消息权限：私聊消息、群聊 @ 消息；事件接收方式选择 WebSocket（本插件会主动连接网关，不需要填 Webhook）。
+3. 在 DSH 中安装本目录：**插件** → **添加插件** → 选择 `dsh-qq-bridge` 目录。
+4. 在 DSH 的个人 profile 补丁（macOS 为 `~/.dsh/profiles/<profile>/cordis.patch.yml`）里按下面的示例覆盖 `qq-bridge` 行并填入凭证，然后重载插件或重启 DSH。
+5. 用你的 QQ 私聊机器人，发送 `/whoami`，把返回的 OpenID 填进 `allowedOpenids`（群聊则把群 OpenID 填进 `allowedGroupOpenids`），再次重载。
+6. 发送 `/menu` 开始选择工作区与会话。
+
+### 连通性自检（可选）
+
+不经过 DSH 插件，直接验证凭证与网关：
+
+```bash
+node scripts/check-gateway.mjs <AppID> <ClientSecret>
+```
+
+脚本会打印 token 获取、WebSocket 连接和 READY；随后 10 秒内给机器人发消息还会打印收到的事件。也可以设置 `QQ_APP_ID`、`QQ_CLIENT_SECRET`、`QQ_ENV=sandbox` 环境变量。
+
+### 配置示例
+
+```yaml
+- id: qq-bridge
+  name: '@local/dsh-qq-bridge'
+  config:
+    appId: '你的 AppID'
+    clientSecret: '你的 ClientSecret'
+    environment: production        # 或 sandbox
+    allowedOpenids:
+      - '你的 user openid'
+    allowedGroupOpenids: []
+    agentPreset: ''                # 可选，如 standard / ptc
+    maxMenuItems: 8
+    maxReplyChars: 1200
+    approvalTimeoutMs: 600000
+    autoApprove: false
+    allowActiveMessages: true
+    verboseTools: false
+```
+
+也可以用 `clientSecretEnv: QQ_BOT_CLIENT_SECRET` 代替 `clientSecret`，让插件从进程环境变量读取密钥。注意：写进 YAML 的密钥是明文，请限制该文件的访问权限。
+
+> 本仓库不包含任何真实凭证；AppID/ClientSecret 只应写在 DSH profile 的 `cordis.patch.yml` 中，不要提交到 Git。
+
+- 两个白名单都为空时，任何能给机器人发消息的人都能使用，仅适合首次调试；建议至少填写 `allowedOpenids`。
+- 只填写 `allowedOpenids` 时，群聊默认不被允许；要允许群聊，请填写 `allowedGroupOpenids`。
+- `agentPreset` 用于通过 QQ 新建会话时指定 agent preset；留空使用 DSH 默认值。
+- `environment: sandbox` 会改用沙箱 API 与网关地址。
+
+## 命令
+
+| 命令 | 作用 |
+| --- | --- |
+| `/menu`（或发送任意文字） | 列出工作区 |
+| `/list` | 列出当前工作区的会话 |
+| `/new` | 在当前工作区新建会话 |
+| `/use N` | 进入 `/list` 中的第 N 个会话 |
+| `/status` | 查看当前工作区、会话和运行状态 |
+| `/stop` | 请求停止当前回合 |
+| `/end` | 解除 QQ 侧的会话绑定 |
+| `/whoami` | 查看自己的 OpenID / 群 OpenID |
+| `/help` | 命令帮助 |
+| `/y`、`/n` | 允许一次 / 拒绝待审批的工具调用 |
+
+菜单状态下直接回复序号即可：工作区菜单回复序号进入工作区；会话菜单回复序号进入会话，`0` 新建会话，`b` 返回工作区列表。
+
+## 工作原理与数据流
+
+- 插件从 `https://bots.qq.com/app/getAppAccessToken` 获取 AccessToken（约 2 小时有效，提前刷新）。
+- 连接 `wss://api.bot.qq.com/websocket/`，订阅 `GROUP_AND_C2C_EVENT`（`1 << 25`），处理后自动心跳与断线 Resume。
+- 收到的 QQ 消息通过 `sessionController.prompt` 进入所选 DSH 会话；助手在 `turn/end` 时的文本通过 QQ 消息接口回传。
+- 工具审批通过 `approval/request` 事件转发到 QQ，等待回复；超时按“不可用”处理（工具被拒绝）。
+- **数据会发送到腾讯 QQ 平台**：你在 QQ 中输入的内容会进入 DSH 会话，DSH 的助手回复会发回 QQ。请按自己的数据敏感度使用。
+
+## 已知限制
+
+- QQ 平台对**每条用户消息最多允许 5 条被动回复**；群聊被动窗口 5 分钟、私聊 60 分钟。超出窗口或次数后插件会尝试主动消息，而主动消息有严格配额（例如单聊每用户每月 4 条），可能发送失败。长时间任务可能因此丢失最终回复；可发送任意消息再触发。
+- 不支持图片、语音和文件：QQ 附件会被忽略，DSH 的图片输出不会转发。
+- 群聊中同一个群共用一个绑定会话；群内被允许的成员都能切换会话。
+- 只支持官方 QQ 机器人协议；个人 QQ 号通过 NapCat/OneBot 接入不适用。
+- 审批请求只转发到已通过 QQ 绑定的会话；在桌面端创建的会话仍由桌面端回答。
+- 本插件没有自己的图形设置页，配置以 profile 补丁中的 `qq-bridge` 行为准。

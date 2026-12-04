@@ -1,0 +1,760 @@
+/**
+ * DSH ⇄ QQ bridge (Host plugin).
+ *
+ * Connects to the official QQ Bot open platform over WebSocket, lets an
+ * allowlisted QQ user pick a DSH workspace and session, and relays prompts
+ * and assistant replies between QQ and that DSH session.
+ */
+
+import { QQGateway } from './lib/qq-gateway.js'
+import {
+  chunkText,
+  errorMessage,
+  extractText,
+  formatTime,
+  truncate,
+  turnEndNotice,
+} from './lib/format.js'
+
+export const inject = ['sessionController', 'workspaceRegistry']
+
+const PASSIVE_REPLY_LIMIT = 5
+const GROUP_PASSIVE_WINDOW_MS = 5 * 60 * 1000
+const C2C_PASSIVE_WINDOW_MS = 60 * 60 * 1000
+const MAX_SEND_PARTS = 4
+
+const HELP_TEXT = [
+  'DSH QQ 桥使用说明',
+  '/menu  选择工作区与会话',
+  '/list  查看当前工作区会话',
+  '/new   在当前工作区新建会话',
+  '/use N 进入第 N 个会话',
+  '/status 查看当前会话状态',
+  '/stop  停止当前回合',
+  '/end   结束当前 QQ 会话绑定',
+  '/whoami 查看你的 OpenID',
+  '/help  显示本说明',
+  '直接发送文字即可与当前会话对话。',
+  '审批提示时回复 /y 允许一次，/n 拒绝。',
+].join('\n')
+
+function asString(value) {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+function stringList(value) {
+  if (!Array.isArray(value)) return []
+  return value.map((item) => asString(String(item ?? ''))).filter((item) => item.length > 0)
+}
+
+function clampInt(value, min, max, fallback) {
+  const number = Number(value)
+  if (!Number.isFinite(number)) return fallback
+  return Math.max(min, Math.min(max, Math.floor(number)))
+}
+
+function normalizeConfig(raw) {
+  const source = raw && typeof raw === 'object' ? raw : {}
+  const secretEnv = asString(source.clientSecretEnv)
+  const secret = asString(source.clientSecret)
+    || (secretEnv ? asString(process.env[secretEnv]) : '')
+  return {
+    appId: asString(source.appId),
+    clientSecret: secret,
+    environment: source.environment === 'sandbox' ? 'sandbox' : 'production',
+    apiBase: asString(source.apiBase),
+    wsUrl: asString(source.wsUrl),
+    tokenUrl: asString(source.tokenUrl),
+    allowedOpenids: stringList(source.allowedOpenids),
+    allowedGroupOpenids: stringList(source.allowedGroupOpenids),
+    agentPreset: asString(source.agentPreset),
+    maxMenuItems: clampInt(source.maxMenuItems, 3, 20, 8),
+    maxReplyChars: clampInt(source.maxReplyChars, 200, 2000, 1200),
+    approvalTimeoutMs: clampInt(source.approvalTimeoutMs, 30000, 1800000, 600000),
+    autoApprove: source.autoApprove === true,
+    allowActiveMessages: source.allowActiveMessages !== false,
+    verboseTools: source.verboseTools === true,
+  }
+}
+
+function sessionLabel(item) {
+  const projected = item?.projections?.values?.title
+  if (typeof projected === 'string' && projected.trim().length > 0) return projected.trim()
+  if (item?.blank === true) return '空白会话'
+  const id = typeof item?.sessionId === 'string' ? item.sessionId : ''
+  return id.length > 0 ? `会话 ${id.slice(-6)}` : '未命名会话'
+}
+
+function parseIndex(text, length) {
+  if (!/^\d{1,3}$/.test(text)) return undefined
+  const value = Number(text)
+  if (!Number.isInteger(value) || value < 1 || value > length) return undefined
+  return value - 1
+}
+
+class QQBridge {
+  constructor(ctx, gateway, options) {
+    this.ctx = ctx
+    this.gateway = gateway
+    this.options = options
+    this.chats = new Map()
+    this.bindings = new Map()
+    this.seen = new Map()
+    this.stopped = false
+    this.timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai'
+  }
+
+  log(level, message) {
+    const logger = this.ctx?.logger
+    const fn = logger && typeof logger[level] === 'function' ? logger[level] : logger?.info
+    try {
+      fn?.call(logger, `[qq-bridge] ${message}`)
+    } catch {
+      // logging must never break the bridge
+    }
+  }
+
+  start() {
+    this.gateway.start().catch((error) => {
+      this.log('error', `gateway start failed: ${errorMessage(error)}`)
+    })
+  }
+
+  stop() {
+    this.stopped = true
+    for (const chat of this.chats.values()) {
+      const pending = Array.isArray(chat.approvals) ? chat.approvals.slice() : []
+      chat.approvals = []
+      for (const approval of pending) this.settleApproval(approval, 'cancelled')
+    }
+    this.bindings.clear()
+    return this.gateway.stop()
+  }
+
+  chat(chatKey, scope) {
+    let chat = this.chats.get(chatKey)
+    if (chat === undefined) {
+      chat = {
+        key: chatKey,
+        scope,
+        workspaceId: undefined,
+        workspaceTitle: undefined,
+        sessionId: undefined,
+        sessionTitle: undefined,
+        menu: { mode: 'idle', workspaceIds: [], sessionIds: [] },
+        inbound: undefined,
+        sendChain: Promise.resolve(),
+        awaiting: undefined,
+        buffer: [],
+        approvals: [],
+      }
+      this.chats.set(chatKey, chat)
+    }
+    return chat
+  }
+
+  chatForSession(sessionId) {
+    const key = this.bindings.get(String(sessionId))
+    if (key === undefined) return undefined
+    return this.chats.get(key)
+  }
+
+  bindSession(chat, sessionId, title) {
+    if (chat.sessionId !== undefined) this.bindings.delete(String(chat.sessionId))
+    chat.sessionId = String(sessionId)
+    chat.sessionTitle = title
+    chat.awaiting = undefined
+    chat.buffer = []
+    this.bindings.set(chat.sessionId, chat.key)
+  }
+
+  unbindSession(chat) {
+    if (chat.sessionId !== undefined) this.bindings.delete(String(chat.sessionId))
+    chat.sessionId = undefined
+    chat.sessionTitle = undefined
+    chat.awaiting = undefined
+    chat.buffer = []
+  }
+
+  isAllowed(scope) {
+    const users = this.options.allowedOpenids
+    const groups = this.options.allowedGroupOpenids
+    if (users.length === 0 && groups.length === 0) return true
+    if (scope.kind === 'group') return groups.includes(scope.groupOpenid)
+    return users.includes(scope.openid)
+  }
+
+  onDispatch(type, data) {
+    if (this.stopped) return
+    if (type !== 'C2C_MESSAGE_CREATE' && type !== 'GROUP_AT_MESSAGE_CREATE') return
+    const payload = data && typeof data === 'object' ? data : {}
+    const messageId = asString(payload.id)
+    if (messageId.length === 0) return
+    if (this.seen.has(messageId)) return
+    this.seen.set(messageId, Date.now())
+    if (this.seen.size > 500) {
+      const cutoff = Date.now() - 10 * 60 * 1000
+      for (const [id, time] of this.seen) {
+        if (time < cutoff) this.seen.delete(id)
+      }
+    }
+
+    let scope
+    let chatKey
+    if (type === 'C2C_MESSAGE_CREATE') {
+      const openid = asString(payload.author?.user_openid)
+      if (openid.length === 0) return
+      scope = { kind: 'user', openid }
+      chatKey = `c2c:${openid}`
+    } else {
+      const groupOpenid = asString(payload.group_openid)
+      const memberOpenid = asString(payload.author?.member_openid)
+      if (groupOpenid.length === 0) return
+      scope = { kind: 'group', groupOpenid, memberOpenid }
+      chatKey = `group:${groupOpenid}`
+    }
+
+    if (!this.isAllowed(scope)) {
+      this.log('warn', `rejected unauthorized ${scope.kind} message (${scope.kind === 'group' ? scope.groupOpenid : scope.openid})`)
+      if (scope.kind === 'user') {
+        void this.gateway.sendText(
+          scope,
+          `你没有使用权限。\n你的 OpenID：${scope.openid}\n请把它加入插件配置 allowedOpenids 后重试。`,
+          { msgId: messageId },
+        ).catch(() => {})
+      }
+      return
+    }
+
+    const chat = this.chat(chatKey, scope)
+    chat.inbound = {
+      msgId: messageId,
+      at: Date.now(),
+      replies: 0,
+      windowMs: scope.kind === 'group' ? GROUP_PASSIVE_WINDOW_MS : C2C_PASSIVE_WINDOW_MS,
+    }
+    const text = asString(payload.content)
+    void this.handleMessage(chat, text)
+  }
+
+  async handleMessage(chat, text) {
+    try {
+      if (text.length === 0) {
+        await this.send(chat, '请发送文字消息。回复 /menu 选择工作区与会话。')
+        return
+      }
+      if (await this.handleCommand(chat, text)) return
+
+      if (chat.menu.mode === 'workspaces') {
+        const index = parseIndex(text, chat.menu.workspaceIds.length)
+        if (index !== undefined) {
+          await this.selectWorkspace(chat, index)
+          return
+        }
+        await this.send(chat, '请回复工作区序号，或 /menu 重新查看。')
+        return
+      }
+
+      if (chat.menu.mode === 'sessions') {
+        if (text === '0' || text === 'n' || text === 'N' || text === '新建' || text === '新会话') {
+          await this.createSession(chat)
+          return
+        }
+        if (text === 'b' || text === 'B' || text === '返回') {
+          await this.showWorkspaces(chat)
+          return
+        }
+        const index = parseIndex(text, chat.menu.sessionIds.length)
+        if (index !== undefined) {
+          await this.selectSession(chat, index)
+          return
+        }
+        await this.send(chat, '请回复会话序号进入；0 新建会话，b 返回工作区列表。')
+        return
+      }
+
+      if (chat.sessionId === undefined) {
+        await this.showWorkspaces(chat, '你好，我是 DSH 的 QQ 桥。请先选择工作区：')
+        return
+      }
+
+      await this.prompt(chat, text)
+    } catch (error) {
+      this.log('error', `handleMessage failed: ${errorMessage(error)}`)
+      await this.send(chat, `处理失败：${truncate(errorMessage(error), 300)}`)
+    }
+  }
+
+  async handleCommand(chat, raw) {
+    const text = raw.trim()
+    const lower = text.toLowerCase()
+    const firstWord = lower.split(/\s+/)[0]
+    const rest = text.slice(firstWord.length).trim()
+
+    if (firstWord === '/help' || text === '帮助' || lower === 'help') {
+      await this.send(chat, HELP_TEXT)
+      return true
+    }
+    if (firstWord === '/menu' || firstWord === '/start' || firstWord === '/w' || firstWord === '/ws'
+      || text === '菜单' || text === '开始' || text === '工作区' || text === '工作区列表') {
+      await this.showWorkspaces(chat)
+      return true
+    }
+    if (firstWord === '/whoami') {
+      const who = chat.scope.kind === 'group'
+        ? `群 OpenID：${chat.scope.groupOpenid}\n你的群成员 OpenID：${chat.scope.memberOpenid ?? '(未知)'}`
+        : `你的 OpenID：${chat.scope.openid}`
+      await this.send(chat, who)
+      return true
+    }
+    if (firstWord === '/list' || firstWord === '/sessions' || text === '会话' || text === '会话列表') {
+      if (chat.workspaceId === undefined) await this.showWorkspaces(chat)
+      else await this.showSessions(chat)
+      return true
+    }
+    if (firstWord === '/new' || text === '新建' || text === '新会话') {
+      if (chat.workspaceId === undefined) {
+        await this.showWorkspaces(chat, '请先选择工作区：')
+      } else {
+        await this.createSession(chat)
+      }
+      return true
+    }
+    if (firstWord === '/use' || firstWord === '/resume') {
+      const index = parseIndex(rest, chat.menu.sessionIds.length)
+      if (index === undefined) {
+        await this.send(chat, '用法：/use 序号（先用 /list 查看序号）')
+      } else {
+        await this.selectSession(chat, index)
+      }
+      return true
+    }
+    if (firstWord === '/status') {
+      await this.showStatus(chat)
+      return true
+    }
+    if (firstWord === '/stop') {
+      await this.stopTurn(chat)
+      return true
+    }
+    if (firstWord === '/end') {
+      this.unbindSession(chat)
+      await this.send(chat, '已结束当前会话绑定。回复 /menu 重新选择。')
+      return true
+    }
+    if (firstWord === '/y' || firstWord === '/yes' || text === '同意' || text === '允许') {
+      await this.answerApproval(chat, true)
+      return true
+    }
+    if (firstWord === '/n' || firstWord === '/no' || text === '拒绝' || text === '不同意') {
+      await this.answerApproval(chat, false)
+      return true
+    }
+    return false
+  }
+
+  async showWorkspaces(chat, intro) {
+    let workspaces = []
+    try {
+      workspaces = this.ctx.workspaceRegistry.list()
+    } catch (error) {
+      await this.send(chat, `读取工作区失败：${truncate(errorMessage(error), 300)}`)
+      return
+    }
+    if (workspaces.length === 0) {
+      chat.menu = { mode: 'idle', workspaceIds: [], sessionIds: [] }
+      await this.send(chat, '当前 DSH 还没有工作区。请先在桌面端添加工作区，然后回复 /menu 重试。')
+      return
+    }
+    const shown = workspaces.slice(0, this.options.maxMenuItems)
+    chat.menu = {
+      mode: 'workspaces',
+      workspaceIds: shown.map((workspace) => workspace.id),
+      sessionIds: [],
+    }
+    const lines = [intro ?? '请选择工作区（回复序号）：']
+    shown.forEach((workspace, index) => {
+      const path = truncate(workspace.path ?? '', 70)
+      lines.push(`${index + 1}. ${truncate(workspace.title || path, 40)}`)
+      lines.push(`   ${path}`)
+    })
+    if (workspaces.length > shown.length) {
+      lines.push(`（共 ${workspaces.length} 个工作区，仅显示前 ${shown.length} 个）`)
+    }
+    lines.push('回复序号选择工作区；/help 查看命令。')
+    await this.send(chat, lines.join('\n'))
+  }
+
+  async selectWorkspace(chat, index) {
+    const workspaceId = chat.menu.workspaceIds[index]
+    const workspace = this.ctx.workspaceRegistry.get(workspaceId)
+    if (workspace === undefined) {
+      await this.showWorkspaces(chat, '该工作区已不存在，请重新选择：')
+      return
+    }
+    this.unbindSession(chat)
+    chat.workspaceId = workspaceId
+    chat.workspaceTitle = workspace.title
+    chat.menu = { mode: 'sessions', workspaceIds: [], sessionIds: [] }
+    await this.showSessions(chat)
+  }
+
+  async showSessions(chat) {
+    const workspace = this.ctx.workspaceRegistry.get(chat.workspaceId)
+    if (workspace === undefined) {
+      await this.showWorkspaces(chat, '工作区已不存在，请重新选择：')
+      return
+    }
+
+    let items = []
+    try {
+      const value = await this.ctx.sessionController.list({}, AbortSignal.timeout(20_000))
+      items = Array.isArray(value?.items) ? value.items : []
+    } catch (error) {
+      await this.send(chat, `读取会话失败：${truncate(errorMessage(error), 300)}`)
+      return
+    }
+
+    const owned = new Set((workspace.sessionIds ?? []).map(String))
+    const sessions = items
+      .filter((item) => owned.has(String(item.sessionId)))
+      .sort((left, right) => (right.updatedAt ?? 0) - (left.updatedAt ?? 0))
+    const shown = sessions.slice(0, this.options.maxMenuItems)
+    chat.menu = {
+      mode: 'sessions',
+      workspaceIds: [],
+      sessionIds: shown.map((item) => String(item.sessionId)),
+    }
+
+    const lines = [`工作区「${truncate(workspace.title, 40)}」的会话：`]
+    if (shown.length === 0) {
+      lines.push('（暂无会话）')
+    } else {
+      shown.forEach((item, index) => {
+        const running = item.running === true ? ' ▶' : ''
+        const time = formatTime(item.updatedAt)
+        lines.push(`${index + 1}. ${truncate(sessionLabel(item), 40)}${time ? ` · ${time}` : ''}${running}`)
+      })
+      if (sessions.length > shown.length) {
+        lines.push(`（共 ${sessions.length} 个会话，仅显示前 ${shown.length} 个）`)
+      }
+    }
+    lines.push('回复序号进入会话；0 新建会话；b 返回工作区列表。')
+    await this.send(chat, lines.join('\n'))
+  }
+
+  async selectSession(chat, index) {
+    const sessionId = chat.menu.sessionIds[index]
+    if (sessionId === undefined) {
+      await this.send(chat, '该序号无效，请回复 /list 重新查看。')
+      return
+    }
+    let title = `会话 ${String(sessionId).slice(-6)}`
+    try {
+      const value = await this.ctx.sessionController.list({}, AbortSignal.timeout(20_000))
+      const found = (value?.items ?? []).find((item) => String(item.sessionId) === String(sessionId))
+      if (found !== undefined) title = sessionLabel(found)
+    } catch {
+      // title fallback is enough
+    }
+    this.bindSession(chat, sessionId, title)
+    chat.menu = { mode: 'idle', workspaceIds: [], sessionIds: [] }
+    await this.send(
+      chat,
+      `已进入会话「${truncate(title, 40)}」。\n直接发送文字即可对话；/status 查看状态，/menu 切换，/end 退出。`,
+    )
+  }
+
+  async createSession(chat) {
+    if (chat.workspaceId === undefined) {
+      await this.showWorkspaces(chat, '请先选择工作区：')
+      return
+    }
+    try {
+      const request = { workspaceId: chat.workspaceId }
+      if (this.options.agentPreset.length > 0) request.agentPreset = this.options.agentPreset
+      const value = await this.ctx.sessionController.create(request)
+      const sessionId = String(value.sessionId)
+      this.bindSession(chat, sessionId, '新会话')
+      chat.menu = { mode: 'idle', workspaceIds: [], sessionIds: [] }
+      await this.send(
+        chat,
+        '已新建会话。\n直接发送文字开始对话；/status 查看状态，/menu 切换，/end 退出。',
+      )
+    } catch (error) {
+      await this.send(chat, `新建会话失败：${truncate(errorMessage(error), 300)}`)
+    }
+  }
+
+  async prompt(chat, text) {
+    if (chat.sessionId === undefined) {
+      await this.showWorkspaces(chat, '请先选择工作区与会话：')
+      return
+    }
+    const sessionId = chat.sessionId
+    const requestId = `qq-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    chat.awaiting = { at: Date.now() }
+    chat.buffer = []
+    try {
+      await this.ctx.sessionController.prompt(
+        {
+          requestId,
+          sessionId,
+          mode: 'queue',
+          content: [{ type: 'text', text }],
+          clientTimeZone: this.timeZone,
+        },
+        AbortSignal.timeout(20_000),
+      )
+      await this.send(chat, '⏳ 已发送，正在处理…')
+    } catch (error) {
+      chat.awaiting = undefined
+      chat.buffer = []
+      await this.send(chat, `发送失败：${truncate(errorMessage(error), 300)}`)
+    }
+  }
+
+  async showStatus(chat) {
+    if (chat.sessionId === undefined) {
+      await this.send(chat, '当前没有绑定会话。回复 /menu 选择。')
+      return
+    }
+    let running = '未知'
+    let pending = ''
+    try {
+      const state = await this.ctx.sessionController.state(
+        { sessionId: chat.sessionId },
+        AbortSignal.timeout(10_000),
+      )
+      running = state?.running === true ? '运行中' : '空闲'
+      if (Array.isArray(state?.pendingInput) && state.pendingInput.length > 0) {
+        pending = `\n等待输入：${state.pendingInput.join(', ')}`
+      }
+    } catch {
+      // keep "未知"
+    }
+    const lines = [
+      `工作区：${chat.workspaceTitle ?? '(未选择)'}`,
+      `会话：${chat.sessionTitle ?? chat.sessionId}`,
+      `状态：${running}${pending}`,
+    ]
+    await this.send(chat, lines.join('\n'))
+  }
+
+  async stopTurn(chat) {
+    if (chat.sessionId === undefined) {
+      await this.send(chat, '当前没有绑定会话。')
+      return
+    }
+    try {
+      const value = this.ctx.sessionController.cancel({ sessionId: chat.sessionId })
+      await this.send(chat, value?.accepted === true ? '⏹ 已请求停止当前回合。' : '停止请求未被接受。')
+    } catch (error) {
+      await this.send(chat, `停止失败：${truncate(errorMessage(error), 300)}`)
+    }
+  }
+
+  onSessionEvent(session, event) {
+    if (this.stopped) return
+    const chat = this.chatForSession(session?.id)
+    if (chat === undefined || chat.awaiting === undefined) return
+    if (event === undefined || typeof event !== 'object') return
+
+    if (event.type === 'assistant/message') {
+      const text = extractText(event.data?.message?.content).trim()
+      if (text.length > 0) chat.buffer.push(text)
+      return
+    }
+    if (event.type === 'tool/call' && this.options.verboseTools) {
+      const name = asString(event.data?.name)
+      if (name.length > 0) chat.buffer.push(`🔧 调用工具 ${name}`)
+      return
+    }
+    if (event.type !== 'turn/end') return
+
+    if (chat.awaiting === undefined) return
+    chat.awaiting = undefined
+    const notice = turnEndNotice(event.data?.reason)
+    let text = chat.buffer.join('\n\n').trim()
+    chat.buffer = []
+    if (text.length === 0) text = notice || '（本轮结束，没有文本输出）'
+    else if (event.data?.reason?.kind === 'error') text = `${text}\n\n${notice}`
+    void this.send(chat, `🤖 ${text}`)
+  }
+
+  onApproval(request, next) {
+    const agentId = request?.agent?.id
+    if (agentId === undefined) return next()
+    const chat = this.chatForSession(agentId)
+    if (chat === undefined) return next()
+    if (this.options.autoApprove) {
+      this.log('warn', `auto-approved ${String(request?.toolName)} for session ${String(agentId)}`)
+      return 'allowed-once'
+    }
+
+    return new Promise((resolve) => {
+      const approval = {
+        resolve,
+        settled: false,
+        timer: undefined,
+        toolName: String(request?.toolName ?? 'unknown'),
+        abortListener: undefined,
+        signal: request?.signal,
+      }
+      const settle = (outcome) => {
+        if (approval.settled) return
+        approval.settled = true
+        if (approval.timer !== undefined) clearTimeout(approval.timer)
+        if (approval.signal && approval.abortListener) {
+          try {
+            approval.signal.removeEventListener('abort', approval.abortListener)
+          } catch {
+            // ignore
+          }
+        }
+        const position = chat.approvals.indexOf(approval)
+        if (position >= 0) chat.approvals.splice(position, 1)
+        resolve(outcome)
+      }
+      approval.settle = settle
+      approval.timer = setTimeout(() => settle('unavailable'), this.options.approvalTimeoutMs)
+      if (approval.signal && typeof approval.signal.addEventListener === 'function') {
+        approval.abortListener = () => settle('cancelled')
+        approval.signal.addEventListener('abort', approval.abortListener, { once: true })
+      }
+      chat.approvals.push(approval)
+      const reason = asString(request?.displayReason?.zh)
+        || asString(request?.displayReason?.en)
+        || asString(request?.reason)
+      const lines = [
+        '🔐 DSH 需要你的授权',
+        `工具：${approval.toolName}`,
+      ]
+      if (reason.length > 0) lines.push(`原因：${truncate(reason, 300)}`)
+      if (chat.approvals.length > 1) lines.push(`待审批请求：${chat.approvals.length} 个`)
+      lines.push('回复 /y 允许一次，/n 拒绝。')
+      void this.send(chat, lines.join('\n'))
+    })
+  }
+
+  async answerApproval(chat, allow) {
+    const approval = chat.approvals.shift()
+    if (approval === undefined) {
+      await this.send(chat, '当前没有待审批的请求。')
+      return
+    }
+    if (typeof approval.settle === 'function') approval.settle(allow ? 'allowed-once' : 'rejected')
+    await this.send(chat, allow ? `✅ 已允许工具「${approval.toolName}」一次。` : `❌ 已拒绝工具「${approval.toolName}」。`)
+  }
+
+  settleApproval(approval, outcome) {
+    if (typeof approval?.settle === 'function') {
+      approval.settle(outcome)
+      return
+    }
+    if (typeof approval?.resolve === 'function' && approval.settled !== true) {
+      approval.settled = true
+      approval.resolve(outcome)
+    }
+  }
+
+  send(chat, text) {
+    const chain = chat.sendChain
+      .then(() => this.deliver(chat, text))
+      .catch((error) => {
+        this.log('error', `send failed: ${errorMessage(error)}`)
+      })
+    chat.sendChain = chain
+    return chain
+  }
+
+  async deliver(chat, text) {
+    const cleaned = String(text ?? '').trim()
+    if (cleaned.length === 0) return
+    const parts = chunkText(cleaned, this.options.maxReplyChars)
+    const count = Math.min(parts.length, MAX_SEND_PARTS)
+    const omitted = parts.length - count
+    for (let index = 0; index < count; index += 1) {
+      let part = parts[index]
+      if (index === count - 1 && omitted > 0) {
+        part += `\n…（内容较长，已省略 ${omitted} 段）`
+      }
+      await this.deliverOne(chat, part)
+    }
+  }
+
+  async deliverOne(chat, text) {
+    const inbound = chat.inbound
+    const now = Date.now()
+    const passive = inbound !== undefined
+      && now - inbound.at < inbound.windowMs
+      && inbound.replies < PASSIVE_REPLY_LIMIT
+
+    if (passive) {
+      const sequence = inbound.replies + 1
+      inbound.replies += 1
+      try {
+        await this.gateway.sendText(chat.scope, text, { msgId: inbound.msgId, msgSeq: sequence })
+        return
+      } catch (error) {
+        this.log('warn', `passive reply failed (seq ${sequence}): ${errorMessage(error)}`)
+      }
+    }
+
+    if (!this.options.allowActiveMessages) {
+      this.log('warn', 'dropped a reply: passive window exhausted and active messages disabled')
+      return
+    }
+    try {
+      await this.gateway.sendText(chat.scope, text)
+    } catch (error) {
+      this.log('error', `active reply failed: ${errorMessage(error)}`)
+    }
+  }
+}
+
+export function apply(ctx, config) {
+  const options = normalizeConfig(config)
+  if (options.appId.length === 0 || options.clientSecret.length === 0) {
+    ctx.logger?.warn?.(
+      '[qq-bridge] 未配置 appId/clientSecret，插件保持空闲。请在插件配置中填入 QQ 开放平台的 AppID 与 ClientSecret。',
+    )
+    return
+  }
+
+  const logger = {
+    info: (message) => ctx.logger?.info?.(message),
+    warn: (message) => ctx.logger?.warn?.(message),
+    error: (message) => ctx.logger?.error?.(message),
+  }
+
+  let bridge
+  const gateway = new QQGateway({
+    appId: options.appId,
+    clientSecret: options.clientSecret,
+    environment: options.environment,
+    apiBase: options.apiBase || undefined,
+    wsUrl: options.wsUrl || undefined,
+    tokenUrl: options.tokenUrl || undefined,
+    logger,
+    onDispatch: (type, data) => bridge?.onDispatch(type, data),
+  })
+  bridge = new QQBridge(ctx, gateway, options)
+
+  ctx.effect(() => {
+    bridge.start()
+    return () => bridge.stop()
+  })
+
+  ctx.on('session/event', (session, event) => {
+    bridge.onSessionEvent(session, event)
+  })
+
+  ctx.on('approval/request', (request, next) => bridge.onApproval(request, next))
+
+  ctx.logger?.info?.(
+    `[qq-bridge] 已启动：${options.environment}，用户白名单 ${options.allowedOpenids.length} 个，群白名单 ${options.allowedGroupOpenids.length} 个。`,
+  )
+}
+
+export { QQBridge, normalizeConfig }
