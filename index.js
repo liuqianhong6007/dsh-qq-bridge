@@ -40,6 +40,7 @@ const HELP_TEXT = [
 
 const QQ_MENU_ITEMS = [
   { type: 'send_message', name: '菜单', send_message: '/menu' },
+  { type: 'send_message', name: '退出会话', send_message: '/end' },
 ]
 
 const QQ_PANEL_ITEMS = [
@@ -48,6 +49,7 @@ const QQ_PANEL_ITEMS = [
   { type: 'command', name: '新建', desc: '新建会话' },
   { type: 'command', name: '状态', desc: '查看当前会话状态' },
   { type: 'command', name: '帮助', desc: '查看命令帮助' },
+  { type: 'command', name: '退出', desc: '退出当前会话绑定' },
 ]
 
 function sameItems(left, right, keyOf) {
@@ -364,7 +366,8 @@ class QQBridge {
       await this.stopTurn(chat)
       return true
     }
-    if (firstWord === '/end' || lower === 'end' || bare === '结束' || bare === '退出') {
+    if (firstWord === '/end' || lower === 'end'
+      || bare === '结束' || bare === '退出' || bare === '结束会话' || bare === '退出会话') {
       this.unbindSession(chat)
       await this.send(chat, '已结束当前会话绑定。回复 /menu 重新选择。')
       return true

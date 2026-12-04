@@ -368,6 +368,17 @@ test('auto menu setup can skip the bottom menu or the command panels', async () 
   ])
 })
 
+test('slash-prefixed Chinese exit command unbinds the session', async () => {
+  const harness = createHarness()
+  const { bridge, chat } = harness
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '1')
+  assert.equal(chat.sessionId, 's1')
+  await bridge.handleMessage(chat, '/退出会话')
+  assert.equal(chat.sessionId, undefined)
+})
+
 test('auto configures the QQ menu and command panels', async () => {
   const harness = createHarness()
   const calls = []
