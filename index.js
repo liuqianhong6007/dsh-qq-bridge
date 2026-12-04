@@ -947,7 +947,7 @@ export function apply(ctx, config) {
     bridge.onSessionEvent(session, event)
   })
 
-  ctx.on('approval/request', (request, next) => bridge.onApproval(request, next))
+  ctx.on('approval/request', (request, next) => bridge.onApproval(request, next), { prepend: true })
 
   ctx.logger?.info?.(
     `[qq-bridge] 已启动：${options.environment}，用户白名单 ${options.allowedOpenids.length} 个，群白名单 ${options.allowedGroupOpenids.length} 个。`,
