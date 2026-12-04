@@ -38,6 +38,26 @@ const HELP_TEXT = [
   '审批提示时回复 /y 允许一次，/n 拒绝。',
 ].join('\n')
 
+const QQ_MENU_ITEMS = [
+  { type: 'send_message', name: '菜单', send_message: '/menu' },
+  { type: 'send_message', name: '会话', send_message: '/list' },
+  { type: 'send_message', name: '新建', send_message: '/new' },
+  { type: 'send_message', name: '状态', send_message: '/status' },
+  { type: 'send_message', name: '帮助', send_message: '/help' },
+]
+
+const QQ_PANEL_ITEMS = [
+  { type: 'command', name: '菜单', desc: '选择工作区与会话' },
+  { type: 'command', name: '会话', desc: '查看当前工作区会话' },
+  { type: 'command', name: '新建', desc: '新建会话' },
+  { type: 'command', name: '状态', desc: '查看当前会话状态' },
+  { type: 'command', name: '帮助', desc: '查看命令帮助' },
+]
+
+function sameItems(left, right, keyOf) {
+  return JSON.stringify((left ?? []).map(keyOf)) === JSON.stringify(right.map(keyOf))
+}
+
 function asString(value) {
   return typeof value === 'string' ? value.trim() : ''
 }
@@ -75,6 +95,7 @@ function normalizeConfig(raw) {
     allowActiveMessages: source.allowActiveMessages !== false,
     markdown: source.markdown !== false,
     buttons: source.buttons !== false,
+    menus: source.menus !== false,
     verboseTools: source.verboseTools === true,
   }
 }
@@ -104,6 +125,8 @@ class QQBridge {
     this.seen = new Map()
     this.stopped = false
     this.timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai'
+    this.menusReady = false
+    this.menusSettingUp = false
   }
 
   log(level, message) {
@@ -302,19 +325,20 @@ class QQBridge {
       await this.showWorkspaces(chat)
       return true
     }
-    if (firstWord === '/whoami') {
+    if (firstWord === '/whoami' || lower === 'whoami' || text === '我是谁') {
       const who = chat.scope.kind === 'group'
         ? `群 OpenID：${chat.scope.groupOpenid}\n你的群成员 OpenID：${chat.scope.memberOpenid ?? '(未知)'}`
         : `你的 OpenID：${chat.scope.openid}`
       await this.send(chat, who)
       return true
     }
-    if (firstWord === '/list' || firstWord === '/sessions' || text === '会话' || text === '会话列表') {
+    if (firstWord === '/list' || firstWord === '/sessions' || lower === 'list' || lower === 'sessions'
+      || text === '会话' || text === '会话列表' || text === '列表') {
       if (chat.workspaceId === undefined) await this.showWorkspaces(chat)
       else await this.showSessions(chat)
       return true
     }
-    if (firstWord === '/new' || text === '新建' || text === '新会话') {
+    if (firstWord === '/new' || lower === 'new' || text === '新建' || text === '新会话' || text === '新建会话') {
       if (chat.workspaceId === undefined) {
         await this.showWorkspaces(chat, '请先选择工作区：')
       } else {
@@ -331,15 +355,15 @@ class QQBridge {
       }
       return true
     }
-    if (firstWord === '/status') {
+    if (firstWord === '/status' || lower === 'status' || text === '状态') {
       await this.showStatus(chat)
       return true
     }
-    if (firstWord === '/stop') {
+    if (firstWord === '/stop' || lower === 'stop' || text === '停止') {
       await this.stopTurn(chat)
       return true
     }
-    if (firstWord === '/end') {
+    if (firstWord === '/end' || lower === 'end' || text === '结束' || text === '退出') {
       this.unbindSession(chat)
       await this.send(chat, '已结束当前会话绑定。回复 /menu 重新选择。')
       return true
@@ -567,6 +591,72 @@ class QQBridge {
       await this.send(chat, value?.accepted === true ? '⏹ 已请求停止当前回合。' : '停止请求未被接受。')
     } catch (error) {
       await this.send(chat, `停止失败：${truncate(errorMessage(error), 300)}`)
+    }
+  }
+
+  async onGatewayReady() {
+    if (!this.options.menus || this.menusReady || this.menusSettingUp) return
+    this.menusSettingUp = true
+    try {
+      await this.syncMenu()
+      await this.syncPanel('c2c')
+      await this.syncPanel('group')
+      this.menusReady = true
+      this.log('info', 'QQ custom menu and command panels are ready')
+    } finally {
+      this.menusSettingUp = false
+    }
+  }
+
+  async syncMenu() {
+    let current
+    try {
+      current = await this.gateway.apiRequest('GET', '/v2/menu')
+    } catch (error) {
+      this.log('warn', `read QQ menu failed: ${errorMessage(error)}`)
+      return
+    }
+    const existing = Array.isArray(current?.menu?.items) ? current.menu.items : []
+    const keyOf = (item) => ({ type: item?.type, name: item?.name, send_message: item?.send_message })
+    if (sameItems(existing, QQ_MENU_ITEMS, keyOf)) return
+    try {
+      await this.gateway.apiRequest('PUT', '/v2/menu', { menu: { items: QQ_MENU_ITEMS } })
+    } catch (error) {
+      this.log('warn', `update QQ menu failed: ${errorMessage(error)}`)
+    }
+  }
+
+  async syncPanel(scope) {
+    const remark = `dsh-qq-bridge-${scope}`
+    let list
+    try {
+      list = await this.gateway.apiRequest('GET', `/v2/panels?scope=${scope}`)
+    } catch (error) {
+      this.log('warn', `read QQ ${scope} panel failed: ${errorMessage(error)}`)
+      return
+    }
+    const records = Array.isArray(list?.records) ? list.records : []
+    const existing = records.find((record) => record?.panel?.remark === remark)
+    const keyOf = (item) => ({ type: item?.type, name: item?.name, desc: item?.desc })
+    if (existing === undefined) {
+      try {
+        await this.gateway.apiRequest('POST', '/v2/panels', {
+          scope,
+          target_type: 'all',
+          panel: { items: QQ_PANEL_ITEMS, remark },
+        })
+      } catch (error) {
+        this.log('warn', `create QQ ${scope} panel failed: ${errorMessage(error)}`)
+      }
+      return
+    }
+    if (sameItems(existing?.panel?.items, QQ_PANEL_ITEMS, keyOf)) return
+    try {
+      await this.gateway.apiRequest('PUT', `/v2/panels/${encodeURIComponent(existing.panel_id)}`, {
+        panel: { items: QQ_PANEL_ITEMS, remark },
+      })
+    } catch (error) {
+      this.log('warn', `update QQ ${scope} panel failed: ${errorMessage(error)}`)
     }
   }
 
@@ -827,6 +917,7 @@ export function apply(ctx, config) {
     tokenUrl: options.tokenUrl || undefined,
     logger,
     onDispatch: (type, data) => bridge?.onDispatch(type, data),
+    onReady: () => bridge?.onGatewayReady(),
   })
   bridge = new QQBridge(ctx, gateway, options)
 
@@ -846,4 +937,4 @@ export function apply(ctx, config) {
   )
 }
 
-export { QQBridge, normalizeConfig }
+export { QQ_MENU_ITEMS, QQ_PANEL_ITEMS, QQBridge, normalizeConfig }

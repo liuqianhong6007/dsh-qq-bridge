@@ -15,4 +15,5 @@
         allowActiveMessages: true
         markdown: true
         buttons: true
+        menus: true
         verboseTools: false

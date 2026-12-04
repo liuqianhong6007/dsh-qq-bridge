@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { QQBridge, normalizeConfig } from '../index.js'
+import { QQ_MENU_ITEMS, QQ_PANEL_ITEMS, QQBridge, normalizeConfig } from '../index.js'
 
 function createHarness(overrides = {}) {
   const sent = []
@@ -243,9 +243,71 @@ test('normalizeConfig falls back to defaults and environment secret', () => {
   assert.equal(options.autoApprove, false)
   assert.equal(options.markdown, true)
   assert.equal(options.buttons, true)
+  assert.equal(options.menus, true)
   assert.equal(normalizeConfig({ appId: 'a', markdown: false }).markdown, false)
   assert.equal(normalizeConfig({ appId: 'a', buttons: false }).buttons, false)
+  assert.equal(normalizeConfig({ appId: 'a', menus: false }).menus, false)
   delete process.env.QQ_BRIDGE_TEST_SECRET
+})
+
+test('auto configures the QQ menu and command panels', async () => {
+  const harness = createHarness()
+  const calls = []
+  harness.gateway.apiRequest = async (method, path) => {
+    calls.push(`${method} ${path}`)
+    if (method === 'GET' && path === '/v2/menu') return { menu: { items: [] } }
+    if (method === 'GET' && path.startsWith('/v2/panels?scope=')) return { is_end: true }
+    if (method === 'PUT' && path === '/v2/menu') return { version: 1 }
+    if (method === 'POST' && path === '/v2/panels') return { panel_id: 'p' }
+    return {}
+  }
+  await harness.bridge.onGatewayReady()
+  assert.deepEqual(calls, [
+    'GET /v2/menu',
+    'PUT /v2/menu',
+    'GET /v2/panels?scope=c2c',
+    'POST /v2/panels',
+    'GET /v2/panels?scope=group',
+    'POST /v2/panels',
+  ])
+  const count = calls.length
+  await harness.bridge.onGatewayReady()
+  assert.equal(calls.length, count)
+})
+
+test('auto menu setup updates a changed panel and skips identical menu', async () => {
+  const harness = createHarness()
+  const calls = []
+  harness.gateway.apiRequest = async (method, path) => {
+    calls.push(`${method} ${path}`)
+    if (path === '/v2/menu') return { menu: { items: QQ_MENU_ITEMS } }
+    if (path.startsWith('/v2/panels?scope=')) {
+      const scope = path.endsWith('c2c') ? 'c2c' : 'group'
+      return {
+        records: [{
+          panel_id: `p-${scope}`,
+          panel: { remark: `dsh-qq-bridge-${scope}`, items: scope === 'c2c' ? [] : QQ_PANEL_ITEMS },
+        }],
+      }
+    }
+    if (method === 'PUT' && path.startsWith('/v2/panels/')) return { version: 2 }
+    return {}
+  }
+  await harness.bridge.onGatewayReady()
+  assert.deepEqual(calls, [
+    'GET /v2/menu',
+    'GET /v2/panels?scope=c2c',
+    'PUT /v2/panels/p-c2c',
+    'GET /v2/panels?scope=group',
+  ])
+})
+
+test('auto menu setup never breaks the plugin when the platform rejects it', async () => {
+  const harness = createHarness()
+  harness.gateway.apiRequest = async () => {
+    throw new Error('no permission')
+  }
+  await assert.doesNotReject(() => harness.bridge.onGatewayReady())
 })
 
 test('group @ message routes by the group allowlist and replies in the group', async () => {

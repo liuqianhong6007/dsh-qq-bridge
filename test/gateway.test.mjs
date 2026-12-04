@@ -71,6 +71,22 @@ test('READY and RESUMED mark the gateway ready and track seq', async () => {
   assert.equal(gateway.seq, 9)
 })
 
+test('READY and RESUMED invoke the ready callback', async () => {
+  const calls = []
+  const gateway = new QQGateway({
+    appId: 'a',
+    clientSecret: 's',
+    onReady: (info) => calls.push(info),
+  })
+  const socket = fakeSocket()
+  await gateway.handleFrame(socket, 't', { op: 0, s: 1, t: 'READY', d: { session_id: 's1', user: {} } })
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.deepEqual(calls, [{ resumed: false }])
+  await gateway.handleFrame(socket, 't', { op: 0, s: 2, t: 'RESUMED', d: '' })
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  assert.deepEqual(calls, [{ resumed: false }, { resumed: true }])
+})
+
 test('heartbeat frames are acknowledged and dispatched events reach the callback', async () => {
   const received = []
   const gateway = new QQGateway({
