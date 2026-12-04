@@ -271,10 +271,14 @@ test('normalizeConfig falls back to defaults and environment secret', () => {
   assert.equal(options.buttons, true)
   assert.equal(options.menus, true)
   assert.equal(options.statusLine, true)
+  assert.equal(options.bottomMenu, true)
+  assert.equal(options.commandPanel, true)
   assert.equal(normalizeConfig({ appId: 'a', markdown: false }).markdown, false)
   assert.equal(normalizeConfig({ appId: 'a', buttons: false }).buttons, false)
   assert.equal(normalizeConfig({ appId: 'a', menus: false }).menus, false)
   assert.equal(normalizeConfig({ appId: 'a', statusLine: false }).statusLine, false)
+  assert.equal(normalizeConfig({ appId: 'a', bottomMenu: false }).bottomMenu, false)
+  assert.equal(normalizeConfig({ appId: 'a', commandPanel: false }).commandPanel, false)
   delete process.env.QQ_BRIDGE_TEST_SECRET
 })
 
@@ -316,6 +320,52 @@ test('the status header can be disabled by config', async () => {
   bridge.onSessionEvent({ id: 's1' }, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
   await chat.sendChain
   assert.doesNotMatch(sent.at(-1).text, /^📍/)
+})
+
+test('slash-prefixed Chinese quick commands are recognized', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent } = harness
+
+  await bridge.handleMessage(chat, '/菜单')
+  assert.match(sent.at(-1).text, /选择工作区/)
+
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '/会话')
+  assert.match(sent.at(-1).text, /的会话/)
+
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '/状态')
+  assert.match(sent.at(-1).text, /状态：空闲/)
+
+  await bridge.handleMessage(chat, '/帮助')
+  assert.match(sent.at(-1).text, /DSH QQ 桥使用说明/)
+})
+
+test('auto menu setup can skip the bottom menu or the command panels', async () => {
+  const noPanels = createHarness({ config: { commandPanel: false } })
+  const menuCalls = []
+  noPanels.gateway.apiRequest = async (method, path) => {
+    menuCalls.push(`${method} ${path}`)
+    if (path === '/v2/menu') return { menu: { items: [] } }
+    return {}
+  }
+  await noPanels.bridge.onGatewayReady()
+  assert.deepEqual(menuCalls, ['GET /v2/menu', 'PUT /v2/menu'])
+
+  const noMenu = createHarness({ config: { bottomMenu: false } })
+  const panelCalls = []
+  noMenu.gateway.apiRequest = async (method, path) => {
+    panelCalls.push(`${method} ${path}`)
+    if (path.startsWith('/v2/panels?scope=')) return { is_end: true }
+    return { panel_id: 'p' }
+  }
+  await noMenu.bridge.onGatewayReady()
+  assert.deepEqual(panelCalls, [
+    'GET /v2/panels?scope=c2c',
+    'POST /v2/panels',
+    'GET /v2/panels?scope=group',
+    'POST /v2/panels',
+  ])
 })
 
 test('auto configures the QQ menu and command panels', async () => {

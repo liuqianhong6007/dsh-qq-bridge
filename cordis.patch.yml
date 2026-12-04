@@ -16,5 +16,7 @@
         markdown: true
         buttons: true
         menus: true
+        bottomMenu: true
+        commandPanel: true
         statusLine: true
         verboseTools: false

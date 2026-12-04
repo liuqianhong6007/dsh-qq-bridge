@@ -6,7 +6,7 @@
 node --test test/format.test.mjs test/bridge.test.mjs test/gateway.test.mjs
 ```
 
-覆盖：文本分片、助手内容提取、菜单状态机、工作区/会话选择、新建会话、prompt、回复转发、私聊/群聊路由、白名单、审批 `/y` `/n`、QQ 网关 Hello/Identify/Resume/心跳/断线、Token 缓存与 401 刷新、Markdown 发送、键盘按钮、审批允许/拒绝按钮、自动菜单/指令面板、会话状态行与纯文本降级。
+覆盖：文本分片、助手内容提取、菜单状态机、工作区/会话选择、新建会话、prompt、回复转发、私聊/群聊路由、白名单、审批 `/y` `/n`、QQ 网关 Hello/Identify/Resume/心跳/断线、Token 缓存与 401 刷新、Markdown 发送、键盘按钮、审批允许/拒绝按钮、自动菜单/指令面板、斜杠中文快捷指令、会话状态行与纯文本降级。
 
 ## 本地模拟 QQ 端到端
 
@@ -32,7 +32,7 @@ MOCK_QQ_SCENARIO=group ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" test/mock-q
 
 - 私聊：工作区菜单 → 会话列表 → 进入现有会话 → `/status` → `/end` → 新建会话 → prompt → `🤖 连接成功。` 被动回复（`msg_seq` 递增）；
 - 群聊：`GROUP_AT_MESSAGE_CREATE` → 群里选择工作区、列出会话、返回工作区，回复走 `/v2/groups/{group_openid}/messages`；
-- 40 个单元测试全部通过。
+- 42 个单元测试全部通过。
 
 运行 mock 后会生成 `test/mock-report.json`（已加入 `.gitignore`，不提交）。
 

@@ -40,10 +40,6 @@ const HELP_TEXT = [
 
 const QQ_MENU_ITEMS = [
   { type: 'send_message', name: '菜单', send_message: '/menu' },
-  { type: 'send_message', name: '会话', send_message: '/list' },
-  { type: 'send_message', name: '新建', send_message: '/new' },
-  { type: 'send_message', name: '状态', send_message: '/status' },
-  { type: 'send_message', name: '帮助', send_message: '/help' },
 ]
 
 const QQ_PANEL_ITEMS = [
@@ -96,6 +92,8 @@ function normalizeConfig(raw) {
     markdown: source.markdown !== false,
     buttons: source.buttons !== false,
     menus: source.menus !== false,
+    bottomMenu: source.bottomMenu !== false,
+    commandPanel: source.commandPanel !== false,
     statusLine: source.statusLine !== false,
     verboseTools: source.verboseTools === true,
   }
@@ -316,17 +314,18 @@ class QQBridge {
     const lower = text.toLowerCase()
     const firstWord = lower.split(/\s+/)[0]
     const rest = text.slice(firstWord.length).trim()
+    const bare = text.replace(/^[／/]/, '')
 
-    if (firstWord === '/help' || text === '帮助' || lower === 'help') {
+    if (firstWord === '/help' || lower === 'help' || bare === '帮助') {
       await this.send(chat, HELP_TEXT)
       return true
     }
     if (firstWord === '/menu' || firstWord === '/start' || firstWord === '/w' || firstWord === '/ws'
-      || text === '菜单' || text === '开始' || text === '工作区' || text === '工作区列表') {
+      || bare === '菜单' || bare === '开始' || bare === '工作区' || bare === '工作区列表') {
       await this.showWorkspaces(chat)
       return true
     }
-    if (firstWord === '/whoami' || lower === 'whoami' || text === '我是谁') {
+    if (firstWord === '/whoami' || lower === 'whoami' || bare === '我是谁') {
       const who = chat.scope.kind === 'group'
         ? `群 OpenID：${chat.scope.groupOpenid}\n你的群成员 OpenID：${chat.scope.memberOpenid ?? '(未知)'}`
         : `你的 OpenID：${chat.scope.openid}`
@@ -334,12 +333,13 @@ class QQBridge {
       return true
     }
     if (firstWord === '/list' || firstWord === '/sessions' || lower === 'list' || lower === 'sessions'
-      || text === '会话' || text === '会话列表' || text === '列表') {
+      || bare === '会话' || bare === '会话列表' || bare === '列表') {
       if (chat.workspaceId === undefined) await this.showWorkspaces(chat)
       else await this.showSessions(chat)
       return true
     }
-    if (firstWord === '/new' || lower === 'new' || text === '新建' || text === '新会话' || text === '新建会话') {
+    if (firstWord === '/new' || lower === 'new'
+      || bare === '新建' || bare === '新会话' || bare === '新建会话') {
       if (chat.workspaceId === undefined) {
         await this.showWorkspaces(chat, '请先选择工作区：')
       } else {
@@ -356,25 +356,25 @@ class QQBridge {
       }
       return true
     }
-    if (firstWord === '/status' || lower === 'status' || text === '状态') {
+    if (firstWord === '/status' || lower === 'status' || bare === '状态') {
       await this.showStatus(chat)
       return true
     }
-    if (firstWord === '/stop' || lower === 'stop' || text === '停止') {
+    if (firstWord === '/stop' || lower === 'stop' || bare === '停止') {
       await this.stopTurn(chat)
       return true
     }
-    if (firstWord === '/end' || lower === 'end' || text === '结束' || text === '退出') {
+    if (firstWord === '/end' || lower === 'end' || bare === '结束' || bare === '退出') {
       this.unbindSession(chat)
       await this.send(chat, '已结束当前会话绑定。回复 /menu 重新选择。')
       return true
     }
-    if (firstWord === '/y' || firstWord === '/yes' || text === '同意' || text === '允许'
+    if (firstWord === '/y' || firstWord === '/yes' || bare === '同意' || bare === '允许'
       || ((chat.approvals?.length ?? 0) > 0 && lower === 'y')) {
       await this.answerApproval(chat, true)
       return true
     }
-    if (firstWord === '/n' || firstWord === '/no' || text === '拒绝' || text === '不同意'
+    if (firstWord === '/n' || firstWord === '/no' || bare === '拒绝' || bare === '不同意'
       || ((chat.approvals?.length ?? 0) > 0 && lower === 'n')) {
       await this.answerApproval(chat, false)
       return true
@@ -601,9 +601,11 @@ class QQBridge {
     if (!this.options.menus || this.menusReady || this.menusSettingUp) return
     this.menusSettingUp = true
     try {
-      await this.syncMenu()
-      await this.syncPanel('c2c')
-      await this.syncPanel('group')
+      if (this.options.bottomMenu) await this.syncMenu()
+      if (this.options.commandPanel) {
+        await this.syncPanel('c2c')
+        await this.syncPanel('group')
+      }
       this.menusReady = true
       this.log('info', 'QQ custom menu and command panels are ready')
     } finally {
