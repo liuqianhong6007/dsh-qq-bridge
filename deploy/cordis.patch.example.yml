@@ -1,0 +1,25 @@
+# 完整覆盖 profile 中 qq-bridge 行的 config。
+# 注意：这是“匹配覆盖”，会替换 bundle 补丁里的完整 config，所以字段要写全。
+- id: qq-bridge
+  name: "@local/dsh-qq-bridge"
+  config:
+    appId: '你的数字 AppID'
+    clientSecret: '你的 AppSecret'
+    environment: production
+    allowedOpenids: []              # 首次可留空，/whoami 后填入
+    allowedGroupOpenids: []         # 群聊先留空，拿到 group_openid 后填入
+    agentPreset: ''
+    maxMenuItems: 8
+    maxReplyChars: 1200
+    approvalTimeoutMs: 600000
+    autoApprove: false
+    allowActiveMessages: true
+    markdown: true
+    buttons: true
+    menus: true
+    bottomMenu: true
+    commandPanel: true
+    statusLine: true
+    workspaceCreate: true
+    workspaceRoot: '/absolute/path/to/workspaces'
+    verboseTools: false

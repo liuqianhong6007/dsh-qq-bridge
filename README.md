@@ -72,6 +72,13 @@ node scripts/check-gateway.mjs <AppID> <ClientSecret>
 - `workspaceCreate` 控制私聊里的 `/newworkspace`：不带参数时打开**目录浏览器**；只写名称时在 `workspaceRoot` 下创建；写绝对路径时必须位于 `workspaceRoot` 之内（含符号链接逃逸检查），否则拒绝。目录不存在时会递归创建，然后在 DSH 中注册并进入该工作区；群聊中被拒绝。`workspaceRoot` 支持 `~/...`，留空时默认 `~/projects`。
 - `statusLine: true`（默认）只会让**助手回复**以 `📍 当前会话：工作区 / 会话` 开头；未绑定时显示 `📍 当前未绑定会话`，会话标题更新后自动跟随。菜单、确认和审批提示不带这一行。设为 `false` 可关闭。
 
+## 新环境部署
+
+- 给新环境 DSH Agent 的完整提示词：[deploy/AI_DEPLOY.md](deploy/AI_DEPLOY.md)
+- 可直接复制的 profile 配置模板：[deploy/cordis.patch.example.yml](deploy/cordis.patch.example.yml)
+
+推荐流程：`plugin_manager install_bundle`（Git 或本地目录）→ 写入配置 → 重启 DSH → QQ `/whoami` → 填白名单。不要手工改 profile 的 `package.json`，也不要同时用同一个 QQ 机器人在两个环境运行。
+
 ## 命令
 
 | 命令 | 作用 |
