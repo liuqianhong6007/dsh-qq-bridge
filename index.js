@@ -6,6 +6,10 @@
  * and assistant replies between QQ and that DSH session.
  */
 
+import { promises as fsp } from 'node:fs'
+import { homedir } from 'node:os'
+import nodePath from 'node:path'
+
 import { QQGateway } from './lib/qq-gateway.js'
 import {
   chunkText,
@@ -28,6 +32,7 @@ const HELP_TEXT = [
   '/menu  选择工作区与会话',
   '/list  查看当前工作区会话',
   '/new   在当前工作区新建会话',
+  '/newworkspace <绝对路径>  新建并进入工作区（自动创建目录，仅私聊）',
   '/use N 进入第 N 个会话',
   '/status 查看当前会话状态',
   '/stop  停止当前回合',
@@ -49,6 +54,7 @@ const QQ_PANEL_ITEMS = [
   { type: 'command', name: '新建', desc: '新建会话' },
   { type: 'command', name: '状态', desc: '查看当前会话状态' },
   { type: 'command', name: '帮助', desc: '查看命令帮助' },
+  { type: 'command', name: '新建工作区', desc: '输入绝对路径创建工作区' },
   { type: 'command', name: '退出', desc: '退出当前会话绑定' },
 ]
 
@@ -96,6 +102,7 @@ function normalizeConfig(raw) {
     menus: source.menus !== false,
     bottomMenu: source.bottomMenu !== false,
     commandPanel: source.commandPanel !== false,
+    workspaceCreate: source.workspaceCreate !== false,
     statusLine: source.statusLine !== false,
     verboseTools: source.verboseTools === true,
   }
@@ -349,6 +356,11 @@ class QQBridge {
       }
       return true
     }
+    if (firstWord === '/newworkspace' || firstWord === '/addworkspace'
+      || bare === '新建工作区' || bare === '添加工作区') {
+      await this.createWorkspace(chat, rest)
+      return true
+    }
     if (firstWord === '/use' || firstWord === '/resume') {
       const index = parseIndex(rest, chat.menu.sessionIds.length)
       if (index === undefined) {
@@ -385,6 +397,59 @@ class QQBridge {
     return false
   }
 
+  async createWorkspace(chat, rawPath) {
+    if (!this.options.workspaceCreate) {
+      await this.send(chat, '新建工作区功能已在配置中关闭（workspaceCreate: false）。')
+      return
+    }
+    if (chat.scope.kind === 'group') {
+      await this.send(chat, '出于安全考虑，新建工作区只能在私聊里操作。')
+      return
+    }
+    const input = String(rawPath ?? '').trim().replace(/^["'“”‘’]+|["'“”‘’]+$/g, '').trim()
+    if (input.length === 0) {
+      await this.send(chat, '用法：/newworkspace /绝对/路径\n例如：/newworkspace /Users/you/projects/demo\n目录不存在时会自动创建。')
+      return
+    }
+    let target = input
+    if (target === '~') target = homedir()
+    else if (target.startsWith('~/') || target.startsWith('~' + '\\')) {
+      target = nodePath.join(homedir(), target.slice(2))
+    }
+    if (!nodePath.isAbsolute(target)) {
+      await this.send(chat, '请提供绝对路径，例如 /Users/you/projects/demo。')
+      return
+    }
+    try {
+      let stat
+      try {
+        stat = await fsp.stat(target)
+      } catch (error) {
+        if (error?.code !== 'ENOENT') throw error
+      }
+      if (stat !== undefined && !stat.isDirectory()) {
+        await this.send(chat, '该路径已存在，但不是目录。')
+        return
+      }
+      if (stat === undefined) await fsp.mkdir(target, { recursive: true })
+      const canonical = await fsp.realpath(target)
+      if (canonical === nodePath.parse(canonical).root) {
+        await this.send(chat, '不能把文件系统根目录作为工作区。')
+        return
+      }
+      const title = nodePath.basename(canonical) || 'workspace'
+      const workspace = await this.ctx.workspaceRegistry.create(canonical, title)
+      this.unbindSession(chat)
+      chat.workspaceId = workspace.id
+      chat.workspaceTitle = workspace.title
+      chat.menu = { mode: 'sessions', workspaceIds: [], sessionIds: [] }
+      await this.send(chat, `已创建工作区「${truncate(workspace.title, 40)}」\n${canonical}\n回复 0 新建会话。`)
+      await this.showSessions(chat)
+    } catch (error) {
+      await this.send(chat, `新建工作区失败：${truncate(errorMessage(error), 300)}`)
+    }
+  }
+
   async showWorkspaces(chat, intro) {
     let workspaces = []
     try {
@@ -419,8 +484,8 @@ class QQBridge {
       data: String(index + 1),
     }))
     await this.sendMenu(chat, lines.join('\n'), buttonItems, [
+      { label: '新建工作区', data: '/newworkspace' },
       { label: '刷新', data: '/menu' },
-      { label: '帮助', data: '/help' },
     ])
   }
 

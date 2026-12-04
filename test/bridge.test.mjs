@@ -1,5 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { promises as fsp } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 
 import { QQ_MENU_ITEMS, QQ_PANEL_ITEMS, QQBridge, normalizeConfig } from '../index.js'
 
@@ -279,6 +282,7 @@ test('normalizeConfig falls back to defaults and environment secret', () => {
   assert.equal(normalizeConfig({ appId: 'a', statusLine: false }).statusLine, false)
   assert.equal(normalizeConfig({ appId: 'a', bottomMenu: false }).bottomMenu, false)
   assert.equal(normalizeConfig({ appId: 'a', commandPanel: false }).commandPanel, false)
+  assert.equal(normalizeConfig({ appId: 'a', workspaceCreate: false }).workspaceCreate, false)
   delete process.env.QQ_BRIDGE_TEST_SECRET
 })
 
@@ -377,6 +381,49 @@ test('slash-prefixed Chinese exit command unbinds the session', async () => {
   assert.equal(chat.sessionId, 's1')
   await bridge.handleMessage(chat, '/退出会话')
   assert.equal(chat.sessionId, undefined)
+})
+
+test('creates a workspace from an absolute path in private chat', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent, ctx, workspace } = harness
+  const dir = path.join(tmpdir(), `dsh-qq-ws-${Date.now()}`)
+  const created = { id: 'w2', title: 'qq-ws', path: dir, sessionIds: [] }
+  ctx.workspaceRegistry.create = async (target, title) => {
+    created.path = target
+    created.title = title ?? 'qq-ws'
+    return created
+  }
+  ctx.workspaceRegistry.get = (id) => (
+    id === 'w1' ? workspace : id === 'w2' ? created : undefined
+  )
+  try {
+    await bridge.handleMessage(chat, `/newworkspace ${dir}`)
+    assert.equal(chat.workspaceId, 'w2')
+    assert.match(sent.at(-1).text, /已创建工作区|暂无会话/)
+    const stat = await fsp.stat(dir)
+    assert.equal(stat.isDirectory(), true)
+  } finally {
+    await fsp.rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('new workspace is rejected in group chats', async () => {
+  const harness = createHarness()
+  const { bridge, sent, ctx } = harness
+  const groupChat = bridge.chat('group:g1', {
+    kind: 'group',
+    groupOpenid: 'g1',
+    memberOpenid: 'm1',
+  })
+  groupChat.inbound = { msgId: 'g-1', at: Date.now(), replies: 0, windowMs: 60 * 60 * 1000 }
+  let created = false
+  ctx.workspaceRegistry.create = async () => {
+    created = true
+    return { id: 'w3', title: 'x', path: '/tmp/x', sessionIds: [] }
+  }
+  await bridge.handleMessage(groupChat, '/newworkspace /tmp/qq-ws-group')
+  assert.equal(created, false)
+  assert.match(sent.at(-1).text, /只能在私聊/)
 })
 
 test('auto configures the QQ menu and command panels', async () => {
