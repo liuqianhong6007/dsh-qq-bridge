@@ -369,11 +369,13 @@ class QQBridge {
       await this.send(chat, '已结束当前会话绑定。回复 /menu 重新选择。')
       return true
     }
-    if (firstWord === '/y' || firstWord === '/yes' || text === '同意' || text === '允许') {
+    if (firstWord === '/y' || firstWord === '/yes' || text === '同意' || text === '允许'
+      || ((chat.approvals?.length ?? 0) > 0 && lower === 'y')) {
       await this.answerApproval(chat, true)
       return true
     }
-    if (firstWord === '/n' || firstWord === '/no' || text === '拒绝' || text === '不同意') {
+    if (firstWord === '/n' || firstWord === '/no' || text === '拒绝' || text === '不同意'
+      || ((chat.approvals?.length ?? 0) > 0 && lower === 'n')) {
       await this.answerApproval(chat, false)
       return true
     }
@@ -746,7 +748,15 @@ class QQBridge {
       if (reason.length > 0) lines.push(`原因：${truncate(reason, 300)}`)
       if (chat.approvals.length > 1) lines.push(`待审批请求：${chat.approvals.length} 个`)
       lines.push('回复 /y 允许一次，/n 拒绝。')
-      void this.send(chat, lines.join('\n'))
+      const options = {}
+      if (this.options.markdown && this.options.buttons) {
+        options.markdown = true
+        options.keyboard = this.keyboard([], [
+          { label: '✅ 允许一次', data: '/y', style: 1 },
+          { label: '❌ 拒绝', data: '/n', style: 0 },
+        ])
+      }
+      void this.send(chat, lines.join('\n'), options)
     })
   }
 
@@ -797,7 +807,7 @@ class QQBridge {
       `c${index}`,
       control.label,
       control.data,
-      0,
+      control.style ?? 0,
     ))
     const rows = []
     for (let index = 0; index < itemButtons.length; index += 2) {

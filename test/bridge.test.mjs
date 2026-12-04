@@ -216,8 +216,33 @@ test('approval request can be allowed from QQ', async () => {
   await chat.sendChain
   assert.match(sent.at(-1).text, /bash/)
   assert.match(sent.at(-1).text, /\/y/)
+  assert.equal(sent.at(-1).markdown, true)
+  const approvalData = sent.at(-1).options.keyboard.content.rows
+    .flatMap((row) => row.buttons)
+    .map((button) => button.action.data)
+  assert.deepEqual(approvalData, ['/y', '/n'])
 
   await bridge.answerApproval(chat, true)
+  await pending
+  assert.equal(outcome, 'allowed-once')
+})
+
+test('a bare y answers a pending approval', async () => {
+  const harness = createHarness()
+  const { bridge, chat } = harness
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '1')
+
+  let outcome
+  const pending = bridge.onApproval(
+    { agent: { id: 's1' }, toolName: 'bash', reason: '需要写文件' },
+    () => Promise.resolve('unavailable'),
+  ).then((value) => {
+    outcome = value
+  })
+  await chat.sendChain
+  await bridge.handleMessage(chat, 'y')
   await pending
   assert.equal(outcome, 'allowed-once')
 })
