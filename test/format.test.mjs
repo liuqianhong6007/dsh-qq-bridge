@@ -120,6 +120,18 @@ test('sendMarkdown builds a group markdown message', async () => {
   }])
 })
 
+test('sendMarkdown attaches a keyboard', async () => {
+  const gateway = new QQGateway({ appId: '1', clientSecret: 's' })
+  const calls = []
+  gateway.apiRequest = async (method, path, body) => {
+    calls.push({ method, path, body })
+    return {}
+  }
+  const keyboard = { content: { rows: [{ buttons: [{ id: 'b0', render_data: { label: '/menu' }, action: { type: 2, data: '/menu' } }] }] } }
+  await gateway.sendMarkdown({ kind: 'user', openid: 'U' }, '# 菜单', { keyboard })
+  assert.deepEqual(calls[0].body.keyboard, keyboard)
+})
+
 test('sendMarkdown rejects an empty message', async () => {
   const gateway = new QQGateway({ appId: '1', clientSecret: 's' })
   await assert.rejects(() => gateway.sendMarkdown({ kind: 'user', openid: 'U' }, '  '))

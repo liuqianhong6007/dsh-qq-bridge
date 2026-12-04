@@ -80,12 +80,19 @@ test('menu flow lists workspace, session, then prompts the chosen session', asyn
   assert.match(sent.at(-1).text, /选择工作区/)
   assert.match(sent.at(-1).text, /misc/)
   assert.equal(chat.menu.mode, 'workspaces')
+  assert.equal(sent.at(-1).markdown, true)
+  assert.equal(sent.at(-1).options.keyboard.content.rows[0].buttons[0].action.data, '1')
 
   await bridge.handleMessage(chat, '1')
   assert.match(sent.at(-1).text, /修登录/)
   assert.match(sent.at(-1).text, /写文档/)
   assert.equal(chat.menu.mode, 'sessions')
   assert.deepEqual(chat.menu.sessionIds, ['s1', 's2'])
+  const sessionData = sent.at(-1).options.keyboard.content.rows
+    .flatMap((row) => row.buttons)
+    .map((button) => button.action.data)
+  assert.ok(sessionData.includes('0'))
+  assert.ok(sessionData.includes('b'))
 
   await bridge.handleMessage(chat, '1')
   assert.equal(chat.sessionId, 's1')
@@ -229,7 +236,9 @@ test('normalizeConfig falls back to defaults and environment secret', () => {
   assert.equal(options.environment, 'production')
   assert.equal(options.autoApprove, false)
   assert.equal(options.markdown, true)
+  assert.equal(options.buttons, true)
   assert.equal(normalizeConfig({ appId: 'a', markdown: false }).markdown, false)
+  assert.equal(normalizeConfig({ appId: 'a', buttons: false }).buttons, false)
   delete process.env.QQ_BRIDGE_TEST_SECRET
 })
 

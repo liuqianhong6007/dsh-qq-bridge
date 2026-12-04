@@ -74,6 +74,7 @@ function normalizeConfig(raw) {
     autoApprove: source.autoApprove === true,
     allowActiveMessages: source.allowActiveMessages !== false,
     markdown: source.markdown !== false,
+    buttons: source.buttons !== false,
     verboseTools: source.verboseTools === true,
   }
 }
@@ -383,7 +384,8 @@ class QQBridge {
       lines.push(`（共 ${workspaces.length} 个工作区，仅显示前 ${shown.length} 个）`)
     }
     lines.push('回复序号选择工作区；/help 查看命令。')
-    await this.send(chat, lines.join('\n'))
+    const buttonItems = shown.map((workspace) => ({ label: workspace.title || workspace.path }))
+    await this.sendMenu(chat, lines.join('\n'), buttonItems, [{ label: '刷新', data: '/menu' }])
   }
 
   async selectWorkspace(chat, index) {
@@ -441,7 +443,8 @@ class QQBridge {
       }
     }
     lines.push('回复序号进入会话；0 新建会话；b 返回工作区列表。')
-    await this.send(chat, lines.join('\n'))
+    const buttonItems = shown.map((item) => ({ label: sessionLabel(item) }))
+    await this.sendMenu(chat, lines.join('\n'), buttonItems, [{ label: '新建会话', data: '0' }, { label: '返回工作区', data: 'b' }])
   }
 
   async selectSession(chat, index) {
@@ -659,6 +662,45 @@ class QQBridge {
     }
   }
 
+  button(id, label, data) {
+    const text = truncate(label, 12)
+    return {
+      id,
+      render_data: { label: text, visited_label: text, style: 1 },
+      action: {
+        type: 2,
+        permission: { type: 2 },
+        data,
+        enter: true,
+        unsupport_tips: `请直接发送 ${data}`,
+      },
+    }
+  }
+
+  keyboard(items, controls = []) {
+    const buttons = []
+    for (const item of items) {
+      buttons.push(this.button(`b${buttons.length}`, item.label, String(buttons.length + 1)))
+    }
+    for (const control of controls) {
+      buttons.push(this.button(`b${buttons.length}`, control.label, control.data))
+    }
+    const rows = []
+    for (let index = 0; index < buttons.length; index += 3) {
+      rows.push({ buttons: buttons.slice(index, index + 3) })
+    }
+    return { content: { rows: rows.slice(0, 5) } }
+  }
+
+  async sendMenu(chat, text, items, controls = []) {
+    const options = {}
+    if (this.options.markdown && this.options.buttons) {
+      options.markdown = true
+      options.keyboard = this.keyboard(items, controls)
+    }
+    await this.send(chat, text, options)
+  }
+
   send(chat, text, options = {}) {
     const chain = chat.sendChain
       .then(() => this.deliver(chat, text, options))
@@ -697,7 +739,11 @@ class QQBridge {
         const sequence = inbound.replies + 1
         inbound.replies += 1
         try {
-          await this.gateway.sendMarkdown(chat.scope, text, { msgId: inbound.msgId, msgSeq: sequence })
+          await this.gateway.sendMarkdown(chat.scope, text, {
+            msgId: inbound.msgId,
+            msgSeq: sequence,
+            keyboard: options.keyboard,
+          })
           return
         } catch (error) {
           this.log('warn', `passive markdown failed (seq ${sequence}): ${errorMessage(error)}`)
@@ -722,7 +768,7 @@ class QQBridge {
 
     if (wantsMarkdown) {
       try {
-        await this.gateway.sendMarkdown(chat.scope, text)
+        await this.gateway.sendMarkdown(chat.scope, text, { keyboard: options.keyboard })
         return
       } catch (error) {
         this.log('warn', `active markdown failed: ${errorMessage(error)}`)

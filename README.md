@@ -47,6 +47,7 @@ node scripts/check-gateway.mjs <AppID> <ClientSecret>
     autoApprove: false
     allowActiveMessages: true
     markdown: true                # 助手回复使用 QQ Markdown，失败自动降级纯文本
+    buttons: true                 # 工作区/会话菜单附带指令按钮，失败降级纯文本
     verboseTools: false
 ```
 
@@ -58,7 +59,8 @@ node scripts/check-gateway.mjs <AppID> <ClientSecret>
 - 只填写 `allowedOpenids` 时，群聊默认不被允许；要允许群聊，请填写 `allowedGroupOpenids`。
 - `agentPreset` 用于通过 QQ 新建会话时指定 agent preset；留空使用 DSH 默认值。
 - `environment: sandbox` 会改用沙箱 API 与网关地址。
-- `markdown: true`（默认）会用 `msg_type: 2` 发送助手回复，菜单和命令仍是纯文本；平台拒绝 Markdown 时自动降级为纯文本。
+- `markdown: true`（默认）会用 `msg_type: 2` 发送助手回复；平台拒绝 Markdown 时自动降级为纯文本。
+- `buttons: true`（默认）会给工作区/会话菜单挂载 QQ 指令按钮（按钮点击等于发送对应序号或命令）；需要 Markdown 通道，平台不支持时自动退回纯文本菜单。按钮使用指令按钮，不依赖 `INTERACTION_CREATE` 回调。
 
 ## 命令
 
