@@ -244,10 +244,43 @@ test('normalizeConfig falls back to defaults and environment secret', () => {
   assert.equal(options.markdown, true)
   assert.equal(options.buttons, true)
   assert.equal(options.menus, true)
+  assert.equal(options.statusLine, true)
   assert.equal(normalizeConfig({ appId: 'a', markdown: false }).markdown, false)
   assert.equal(normalizeConfig({ appId: 'a', buttons: false }).buttons, false)
   assert.equal(normalizeConfig({ appId: 'a', menus: false }).menus, false)
+  assert.equal(normalizeConfig({ appId: 'a', statusLine: false }).statusLine, false)
   delete process.env.QQ_BRIDGE_TEST_SECRET
+})
+
+test('replies show the current binding and follow title updates', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent } = harness
+
+  await bridge.handleMessage(chat, '你好')
+  assert.match(sent.at(-1).text, /^📍 当前未绑定会话/)
+
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '1')
+  assert.match(sent.at(-1).text, /^📍 当前会话：misc \/ 修登录/)
+
+  await bridge.handleMessage(chat, 'hi')
+  assert.match(sent.at(-1).text, /^📍 当前会话：misc \/ 修登录/)
+
+  bridge.onSessionEvent({ id: 's1' }, { type: 'session/title', data: { title: '新标题' } })
+  bridge.onSessionEvent({ id: 's1' }, {
+    type: 'assistant/message',
+    data: { message: { content: [{ type: 'text', text: '回复' }] } },
+  })
+  bridge.onSessionEvent({ id: 's1' }, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+  await chat.sendChain
+  assert.match(sent.at(-1).text, /^📍 当前会话：misc \/ 新标题/)
+})
+
+test('the status header can be disabled by config', async () => {
+  const harness = createHarness({ config: { statusLine: false } })
+  const { bridge, chat, sent } = harness
+  await bridge.handleMessage(chat, '你好')
+  assert.doesNotMatch(sent.at(-1).text, /^📍/)
 })
 
 test('auto configures the QQ menu and command panels', async () => {

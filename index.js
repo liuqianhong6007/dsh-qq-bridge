@@ -96,6 +96,7 @@ function normalizeConfig(raw) {
     markdown: source.markdown !== false,
     buttons: source.buttons !== false,
     menus: source.menus !== false,
+    statusLine: source.statusLine !== false,
     verboseTools: source.verboseTools === true,
   }
 }
@@ -663,8 +664,14 @@ class QQBridge {
   onSessionEvent(session, event) {
     if (this.stopped) return
     const chat = this.chatForSession(session?.id)
-    if (chat === undefined || chat.awaiting === undefined) return
+    if (chat === undefined) return
     if (event === undefined || typeof event !== 'object') return
+    if (event.type === 'session/title') {
+      const title = asString(event.data?.title)
+      if (title.length > 0) chat.sessionTitle = title
+      return
+    }
+    if (chat.awaiting === undefined) return
 
     if (event.type === 'assistant/message') {
       const text = extractText(event.data?.message?.content).trim()
@@ -811,9 +818,19 @@ class QQBridge {
     await this.send(chat, text, options)
   }
 
+  statusLine(chat) {
+    if (this.options.statusLine === false) return ''
+    const workspace = truncate(chat.workspaceTitle ?? '', 24)
+    if (chat.sessionId === undefined) return '📍 当前未绑定会话'
+    const session = truncate(chat.sessionTitle ?? `会话 ${String(chat.sessionId).slice(-6)}`, 24)
+    return `📍 当前会话：${workspace ? `${workspace} / ` : ''}${session}`
+  }
+
   send(chat, text, options = {}) {
+    const status = options.status === false ? '' : this.statusLine(chat)
+    const body = status.length > 0 ? `${status}\n\n${text}` : text
     const chain = chat.sendChain
-      .then(() => this.deliver(chat, text, options))
+      .then(() => this.deliver(chat, body, options))
       .catch((error) => {
         this.log('error', `send failed: ${errorMessage(error)}`)
       })

@@ -16,4 +16,5 @@
         markdown: true
         buttons: true
         menus: true
+        statusLine: true
         verboseTools: false
