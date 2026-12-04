@@ -388,7 +388,7 @@ test('slash-prefixed Chinese exit command unbinds the session', async () => {
 })
 
 test('creates a workspace from an absolute path in private chat', async () => {
-  const harness = createHarness()
+  const harness = createHarness({ config: { workspaceRoot: tmpdir() } })
   const { bridge, chat, sent, ctx, workspace } = harness
   const dir = path.join(tmpdir(), `dsh-qq-ws-${Date.now()}`)
   const created = { id: 'w2', title: 'qq-ws', path: dir, sessionIds: [] }
@@ -433,17 +433,90 @@ test('creates a workspace by short name under workspaceRoot', async () => {
   }
 })
 
-test('new-workspace usage lists the workspace root', async () => {
+test('the new-workspace quick command opens the directory browser', async () => {
   const root = path.join(tmpdir(), `dsh-qq-usage-${Date.now()}`)
   await fsp.mkdir(path.join(root, 'existing'), { recursive: true })
   const harness = createHarness({ config: { workspaceRoot: root } })
   const { bridge, chat, sent } = harness
   try {
-    await bridge.handleMessage(chat, '/newworkspace')
-    assert.match(sent.at(-1).text, /工作区根目录/)
+    await bridge.handleMessage(chat, '/新建工作区')
+    assert.equal(chat.menu.mode, 'browse')
+    assert.match(sent.at(-1).text, /根目录：/)
     assert.match(sent.at(-1).text, /existing/)
   } finally {
     await fsp.rm(root, { recursive: true, force: true })
+  }
+})
+
+test('the browser navigates and creates a subdirectory by name', async () => {
+  const root = path.join(tmpdir(), `dsh-qq-browse-${Date.now()}`)
+  await fsp.mkdir(path.join(root, 'alpha'), { recursive: true })
+  const harness = createHarness({ config: { workspaceRoot: root } })
+  const { bridge, chat, sent, ctx, workspace } = harness
+  const created = { id: 'w7', title: 'demo', path: path.join(root, 'alpha', 'demo'), sessionIds: [] }
+  ctx.workspaceRegistry.create = async (target, title) => {
+    created.path = target
+    created.title = title
+    return created
+  }
+  ctx.workspaceRegistry.get = (id) => (
+    id === 'w1' ? workspace : id === 'w7' ? created : undefined
+  )
+  try {
+    await bridge.handleMessage(chat, '/新建工作区')
+    assert.match(sent.at(-1).text, /alpha/)
+    await bridge.handleMessage(chat, '1')
+    assert.equal(chat.browse.path, await fsp.realpath(path.join(root, 'alpha')))
+    await bridge.handleMessage(chat, 'n')
+    assert.match(sent.at(-1).text, /请输入新目录名称/)
+    await bridge.handleMessage(chat, 'demo')
+    assert.equal(chat.workspaceId, 'w7')
+    assert.equal(await fsp.realpath(created.path), await fsp.realpath(path.join(root, 'alpha', 'demo')))
+  } finally {
+    await fsp.rm(root, { recursive: true, force: true })
+  }
+})
+
+test('new workspace outside workspaceRoot is rejected', async () => {
+  const root = path.join(tmpdir(), `dsh-qq-contained-${Date.now()}`)
+  const outside = path.join(tmpdir(), `dsh-qq-outside-${Date.now()}`)
+  const harness = createHarness({ config: { workspaceRoot: root } })
+  const { bridge, chat, sent, ctx } = harness
+  let created = false
+  ctx.workspaceRegistry.create = async () => {
+    created = true
+    return { id: 'w5', title: 'x', path: outside, sessionIds: [] }
+  }
+  try {
+    await bridge.handleMessage(chat, `/newworkspace ${outside}`)
+    assert.equal(created, false)
+    assert.match(sent.at(-1).text, /只能在|之外/)
+  } finally {
+    await fsp.rm(root, { recursive: true, force: true })
+    await fsp.rm(outside, { recursive: true, force: true })
+  }
+})
+
+test('a symlink escaping workspaceRoot is rejected', async () => {
+  const root = path.join(tmpdir(), `dsh-qq-sym-root-${Date.now()}`)
+  const outside = path.join(tmpdir(), `dsh-qq-sym-out-${Date.now()}`)
+  await fsp.mkdir(root, { recursive: true })
+  await fsp.mkdir(outside, { recursive: true })
+  await fsp.symlink(outside, path.join(root, 'escape'), 'dir')
+  const harness = createHarness({ config: { workspaceRoot: root } })
+  const { bridge, chat, sent, ctx } = harness
+  let created = false
+  ctx.workspaceRegistry.create = async () => {
+    created = true
+    return { id: 'w6', title: 'x', path: outside, sessionIds: [] }
+  }
+  try {
+    await bridge.handleMessage(chat, `/newworkspace ${path.join(root, 'escape', 'new')}`)
+    assert.equal(created, false)
+    assert.match(sent.at(-1).text, /之外|拒绝/)
+  } finally {
+    await fsp.rm(root, { recursive: true, force: true })
+    await fsp.rm(outside, { recursive: true, force: true })
   }
 })
 

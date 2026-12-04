@@ -52,6 +52,7 @@ const QQ_PANEL_ITEMS = [
   { type: 'command', name: '菜单', desc: '选择工作区与会话' },
   { type: 'command', name: '会话', desc: '查看当前工作区会话' },
   { type: 'command', name: '新建', desc: '新建会话' },
+  { type: 'command', name: '新建工作区', desc: '输入名称或路径创建工作区' },
   { type: 'command', name: '状态', desc: '查看当前会话状态' },
   { type: 'command', name: '帮助', desc: '查看命令帮助' },
   { type: 'command', name: '退出', desc: '退出当前会话绑定' },
@@ -72,6 +73,29 @@ function expandHomePath(value) {
     return nodePath.join(homedir(), text.slice(2))
   }
   return text
+}
+
+function isInsideDirectory(root, candidate) {
+  const relative = nodePath.relative(root, candidate)
+  return relative === ''
+    || (relative !== '..'
+      && !relative.startsWith(`..${nodePath.sep}`)
+      && !nodePath.isAbsolute(relative))
+}
+
+async function nearestExistingPath(target) {
+  let probe = target
+  for (;;) {
+    try {
+      const stat = await fsp.stat(probe)
+      return { path: probe, stat }
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error
+    }
+    const parent = nodePath.dirname(probe)
+    if (parent === probe) throw new Error('无法解析目标路径')
+    probe = parent
+  }
 }
 
 function stringList(value) {
@@ -290,6 +314,11 @@ class QQBridge {
       }
       if (await this.handleCommand(chat, text)) return
 
+      if (chat.menu.mode === 'browse') {
+        await this.handleBrowse(chat, text)
+        return
+      }
+
       if (chat.menu.mode === 'workspaces') {
         const index = parseIndex(text, chat.menu.workspaceIds.length)
         if (index !== undefined) {
@@ -409,6 +438,146 @@ class QQBridge {
     return false
   }
 
+  async startWorkspaceBrowser(chat, requestedPath) {
+    if (!this.options.workspaceCreate) {
+      await this.send(chat, '新建工作区功能已在配置中关闭（workspaceCreate: false）。')
+      return
+    }
+    if (chat.scope.kind === 'group') {
+      await this.send(chat, '出于安全考虑，新建工作区只能在私聊里操作。')
+      return
+    }
+    const root = this.options.workspaceRoot
+    try {
+      await fsp.mkdir(root, { recursive: true })
+      const canonicalRoot = await fsp.realpath(root)
+      const target = nodePath.resolve(requestedPath ?? canonicalRoot)
+      let canonicalPath
+      try {
+        canonicalPath = await fsp.realpath(target)
+      } catch {
+        canonicalPath = target
+      }
+      if (!isInsideDirectory(canonicalRoot, canonicalPath)) {
+        await this.send(chat, `只能在 ${root} 内浏览目录。`)
+        return
+      }
+      const stat = await fsp.stat(canonicalPath)
+      if (!stat.isDirectory()) {
+        await this.send(chat, '该路径不是目录。')
+        return
+      }
+      const entries = await fsp.readdir(canonicalPath, { withFileTypes: true })
+      const dirs = entries
+        .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'))
+        .sort((left, right) => left.name.localeCompare(right.name))
+      const shown = dirs.slice(0, 8)
+      chat.browse = {
+        path: canonicalPath,
+        root: canonicalRoot,
+        entries: shown.map((entry) => ({
+          name: entry.name,
+          path: nodePath.join(canonicalPath, entry.name),
+        })),
+        total: dirs.length,
+        waitingName: false,
+      }
+      chat.menu = { mode: 'browse', workspaceIds: [], sessionIds: [] }
+      await this.showWorkspaceBrowser(chat)
+    } catch (error) {
+      await this.send(chat, `打开目录浏览器失败：${truncate(errorMessage(error), 300)}`)
+    }
+  }
+
+  async showWorkspaceBrowser(chat) {
+    const browse = chat.browse
+    if (browse === undefined) return
+    const root = this.options.workspaceRoot
+    const lines = [
+      '📁 新建工作区',
+      `当前：${truncate(browse.path, 80)}`,
+      `根目录：${truncate(root, 80)}`,
+    ]
+    if (browse.entries.length === 0) {
+      lines.push('（当前目录没有可进入的子目录）')
+    } else {
+      browse.entries.forEach((entry, index) => lines.push(`${index + 1}. ${truncate(entry.name, 30)}`))
+      if (browse.total > browse.entries.length) {
+        lines.push(`（共 ${browse.total} 个子目录，仅显示前 ${browse.entries.length} 个）`)
+      }
+    }
+    lines.push('回复序号进入；u 上一级；s 选择当前目录；n 新建子目录；x 取消')
+    const items = browse.entries.map((entry, index) => ({ label: entry.name, data: String(index + 1) }))
+    const controls = [
+      { label: '上一级', data: 'u' },
+      { label: '选择当前', data: 's', style: 1 },
+      { label: '新建子目录', data: 'n', style: 1 },
+      { label: '取消', data: 'x' },
+    ]
+    await this.sendMenu(chat, lines.join('\n'), items, controls)
+  }
+
+  async handleBrowse(chat, text) {
+    const browse = chat.browse
+    if (browse === undefined) {
+      chat.menu = { mode: 'idle', workspaceIds: [], sessionIds: [] }
+      return
+    }
+    const lower = text.trim().toLowerCase()
+    if (browse.waitingName) {
+      if (lower === 'x' || text.trim() === '取消') {
+        chat.browse = undefined
+        chat.menu = { mode: 'idle', workspaceIds: [], sessionIds: [] }
+        await this.send(chat, '已取消新建工作区。')
+        return
+      }
+      const name = text.trim()
+      if (name.length === 0 || /[\\/]/.test(name) || name === '.' || name === '..') {
+        await this.send(chat, '目录名不能为空，也不能包含 / 或 \\，请重新输入，或回复 x 取消。')
+        return
+      }
+      const target = nodePath.join(browse.path, name)
+      chat.browse = undefined
+      chat.menu = { mode: 'idle', workspaceIds: [], sessionIds: [] }
+      await this.createWorkspace(chat, target)
+      return
+    }
+    if (lower === 'x' || text.trim() === '取消') {
+      chat.browse = undefined
+      chat.menu = { mode: 'idle', workspaceIds: [], sessionIds: [] }
+      await this.send(chat, '已取消新建工作区。')
+      return
+    }
+    if (lower === 'u' || text.trim() === '上一级') {
+      const parent = nodePath.dirname(browse.path)
+      const root = browse.root ?? nodePath.resolve(this.options.workspaceRoot)
+      if (parent === browse.path || !isInsideDirectory(root, parent)) {
+        await this.send(chat, '已经在工作区根目录，不能再上一级。')
+        return
+      }
+      await this.startWorkspaceBrowser(chat, parent)
+      return
+    }
+    if (lower === 's' || text.trim() === '选择' || text.trim() === '选择当前') {
+      const target = browse.path
+      chat.browse = undefined
+      chat.menu = { mode: 'idle', workspaceIds: [], sessionIds: [] }
+      await this.createWorkspace(chat, target)
+      return
+    }
+    if (lower === 'n' || text.trim() === '新建子目录') {
+      browse.waitingName = true
+      await this.send(chat, `请输入新目录名称（不能包含 /），将创建在：\n${browse.path}`)
+      return
+    }
+    const index = parseIndex(text.trim(), browse.entries.length)
+    if (index !== undefined) {
+      await this.startWorkspaceBrowser(chat, browse.entries[index].path)
+      return
+    }
+    await this.send(chat, '请回复目录序号，或 u 上一级 / s 选择当前 / n 新建子目录 / x 取消。')
+  }
+
   async createWorkspace(chat, rawPath) {
     if (!this.options.workspaceCreate) {
       await this.send(chat, '新建工作区功能已在配置中关闭（workspaceCreate: false）。')
@@ -420,46 +589,48 @@ class QQBridge {
     }
     const input = String(rawPath ?? '').trim().replace(/^["'“”‘’]+|["'“”‘’]+$/g, '').trim()
     if (input.length === 0) {
-      const root = this.options.workspaceRoot
-      let existing = ''
-      try {
-        const entries = await fsp.readdir(root, { withFileTypes: true })
-        const dirs = entries.filter((entry) => entry.isDirectory()).slice(0, 12).map((entry) => entry.name)
-        if (dirs.length > 0) existing = `\n已有子目录：${dirs.join('、')}`
-      } catch {
-        // the root may not exist yet
-      }
-      await this.send(chat, [
-        '用法：',
-        '/newworkspace demo          → 在根目录下创建 demo',
-        '/newworkspace /绝对/路径    → 指定任意绝对路径',
-        `工作区根目录：${root}${existing}`,
-        '目录不存在时会自动创建。',
-      ].join('\n'))
+      await this.startWorkspaceBrowser(chat)
       return
     }
 
+    const root = this.options.workspaceRoot
     const simpleName = !/[\\/]/.test(input) && input !== '.' && input !== '..' && !input.startsWith('~')
-    const target = simpleName
-      ? nodePath.join(this.options.workspaceRoot, input)
-      : expandHomePath(input)
-    if (!nodePath.isAbsolute(target)) {
-      await this.send(chat, '请只写一个名称（会放在工作区根目录下），或提供绝对路径。')
+    const rawTarget = simpleName ? nodePath.join(root, input) : expandHomePath(input)
+    if (!nodePath.isAbsolute(rawTarget)) {
+      await this.send(chat, '请只写一个名称（会放在工作区根目录下），或提供根目录内的绝对路径。')
+      return
+    }
+    const target = nodePath.resolve(rawTarget)
+    const resolvedRoot = nodePath.resolve(root)
+    let canonicalRoot
+    try {
+      await fsp.mkdir(root, { recursive: true })
+      canonicalRoot = await fsp.realpath(root)
+    } catch (error) {
+      await this.send(chat, `新建工作区失败：${truncate(errorMessage(error), 300)}`)
+      return
+    }
+    if (!isInsideDirectory(resolvedRoot, target) && !isInsideDirectory(canonicalRoot, target)) {
+      await this.send(chat, `只能在 ${root} 内创建；/newworkspace 不接受根目录之外的路径。`)
       return
     }
     try {
-      let stat
-      try {
-        stat = await fsp.stat(target)
-      } catch (error) {
-        if (error?.code !== 'ENOENT') throw error
+      const nearest = await nearestExistingPath(target)
+      const canonicalAncestor = await fsp.realpath(nearest.path)
+      if (!isInsideDirectory(canonicalRoot, canonicalAncestor)) {
+        await this.send(chat, `目标经过符号链接后位于 ${root} 之外，已拒绝。`)
+        return
       }
-      if (stat !== undefined && !stat.isDirectory()) {
+      if (nearest.path === target && !nearest.stat.isDirectory()) {
         await this.send(chat, '该路径已存在，但不是目录。')
         return
       }
-      if (stat === undefined) await fsp.mkdir(target, { recursive: true })
+      if (nearest.path !== target) await fsp.mkdir(target, { recursive: true })
       const canonical = await fsp.realpath(target)
+      if (!isInsideDirectory(canonicalRoot, canonical)) {
+        await this.send(chat, `目标经过符号链接后位于 ${root} 之外，已拒绝。`)
+        return
+      }
       if (canonical === nodePath.parse(canonical).root) {
         await this.send(chat, '不能把文件系统根目录作为工作区。')
         return
@@ -511,7 +682,6 @@ class QQBridge {
       data: String(index + 1),
     }))
     await this.sendMenu(chat, lines.join('\n'), buttonItems, [
-      { label: '新建工作区', data: '/newworkspace' },
       { label: '刷新', data: '/menu' },
     ])
   }
@@ -900,7 +1070,7 @@ class QQBridge {
       item.data ?? String(index + 1),
       1,
     ))
-    const controlButtons = controls.slice(0, 2).map((control, index) => this.button(
+    const controlButtons = controls.slice(0, 4).map((control, index) => this.button(
       `c${index}`,
       control.label,
       control.data,

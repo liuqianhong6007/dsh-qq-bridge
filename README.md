@@ -68,8 +68,8 @@ node scripts/check-gateway.mjs <AppID> <ClientSecret>
 - `markdown: true`（默认）会用 `msg_type: 2` 发送助手回复；平台拒绝 Markdown 时自动降级为纯文本。
 - `buttons: true`（默认）会给工作区/会话菜单挂载 QQ 指令按钮（按钮点击等于发送对应序号或命令）；需要 Markdown 通道，平台不支持时自动退回纯文本菜单。按钮使用指令按钮，不依赖 `INTERACTION_CREATE` 回调。条目按钮每行 2 个并带与菜单一致的序号，底部单独一行放“新建 / 返回 / 刷新”等操作。
 - `menus: true`（默认）会在连接成功后自动创建/更新单聊底部自定义菜单，以及单聊/群聊指令面板；已存在且内容一致时跳过创建，平台不支持时只记录警告，不影响正常聊天。
-- `bottomMenu` 控制单聊底部自定义菜单（菜单 / 退出会话）；`commandPanel` 控制指令面板（它也是输入 `/` 时快捷指令和群聊面板的数据源，包含菜单/会话/新建/状态/帮助/退出）。
-- `workspaceCreate` 控制私聊里的 `/newworkspace`：只写名称时在 `workspaceRoot` 下创建；写绝对路径时按路径创建。目录不存在时会递归创建，然后在 DSH 中注册并进入该工作区；群聊中被拒绝，避免群成员创建任意路径。`workspaceRoot` 支持 `~/...`，留空时默认 `~/projects`。
+- `bottomMenu` 控制单聊底部自定义菜单（菜单 / 退出会话）；`commandPanel` 控制指令面板（它也是输入 `/` 时快捷指令和群聊面板的数据源，包含菜单/会话/新建/新建工作区/状态/帮助/退出）。工作区菜单的键盘不再放“新建工作区”，统一走面板快捷指令或 `/newworkspace`。
+- `workspaceCreate` 控制私聊里的 `/newworkspace`：不带参数时打开**目录浏览器**；只写名称时在 `workspaceRoot` 下创建；写绝对路径时必须位于 `workspaceRoot` 之内（含符号链接逃逸检查），否则拒绝。目录不存在时会递归创建，然后在 DSH 中注册并进入该工作区；群聊中被拒绝。`workspaceRoot` 支持 `~/...`，留空时默认 `~/projects`。
 - `statusLine: true`（默认）只会让**助手回复**以 `📍 当前会话：工作区 / 会话` 开头；未绑定时显示 `📍 当前未绑定会话`，会话标题更新后自动跟随。菜单、确认和审批提示不带这一行。设为 `false` 可关闭。
 
 ## 命令
@@ -79,8 +79,9 @@ node scripts/check-gateway.mjs <AppID> <ClientSecret>
 | `/menu`（或发送任意文字） | 列出工作区 |
 | `/list` | 列出当前工作区的会话 |
 | `/new` | 在当前工作区新建会话 |
+| `/newworkspace` | 打开目录浏览器（仅私聊）：序号进入子目录，`u` 上一级，`s` 选择当前目录，`n` 新建子目录，`x` 取消 |
 | `/newworkspace <名称>` | 在 `workspaceRoot` 下新建并进入工作区（目录不存在时自动创建，仅私聊） |
-| `/newworkspace <绝对路径>` | 在指定绝对路径新建并进入工作区 |
+| `/newworkspace <根目录内绝对路径>` | 在 `workspaceRoot` 之内的指定路径新建并进入工作区 |
 | `/use N` | 进入 `/list` 中的第 N 个会话 |
 | `/status` | 查看当前工作区、会话和运行状态 |
 | `/stop` | 请求停止当前回合 |
