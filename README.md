@@ -49,7 +49,7 @@ node scripts/check-gateway.mjs <AppID> <ClientSecret>
     markdown: true                # 助手回复使用 QQ Markdown，失败自动降级纯文本
     buttons: true                 # 工作区/会话菜单附带指令按钮，失败降级纯文本
     menus: true                   # 自动创建 QQ 底部自定义菜单与指令面板
-    statusLine: true              # 每条回复开头显示当前工作区/会话
+    statusLine: true              # 仅助手回复开头显示当前工作区/会话
     verboseTools: false
 ```
 
@@ -64,7 +64,7 @@ node scripts/check-gateway.mjs <AppID> <ClientSecret>
 - `markdown: true`（默认）会用 `msg_type: 2` 发送助手回复；平台拒绝 Markdown 时自动降级为纯文本。
 - `buttons: true`（默认）会给工作区/会话菜单挂载 QQ 指令按钮（按钮点击等于发送对应序号或命令）；需要 Markdown 通道，平台不支持时自动退回纯文本菜单。按钮使用指令按钮，不依赖 `INTERACTION_CREATE` 回调。条目按钮每行 2 个并带与菜单一致的序号，底部单独一行放“新建 / 返回 / 刷新”等操作。
 - `menus: true`（默认）会在连接成功后自动创建/更新单聊底部自定义菜单，以及单聊/群聊指令面板；已存在且内容一致时跳过创建，平台不支持时只记录警告，不影响正常聊天。
-- `statusLine: true`（默认）会让机器人每条消息都以 `📍 当前会话：工作区 / 会话` 开头；未绑定时显示 `📍 当前未绑定会话`，会话标题更新后自动跟随。设为 `false` 可关闭。
+- `statusLine: true`（默认）只会让**助手回复**以 `📍 当前会话：工作区 / 会话` 开头；未绑定时显示 `📍 当前未绑定会话`，会话标题更新后自动跟随。菜单、确认和审批提示不带这一行。设为 `false` 可关闭。
 
 ## 命令
 

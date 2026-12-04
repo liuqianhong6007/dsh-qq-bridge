@@ -692,7 +692,7 @@ class QQBridge {
     chat.buffer = []
     if (text.length === 0) text = notice || '（本轮结束，没有文本输出）'
     else if (event.data?.reason?.kind === 'error') text = `${text}\n\n${notice}`
-    void this.send(chat, text, { markdown: true })
+    void this.send(chat, text, { markdown: true, status: true })
   }
 
   onApproval(request, next) {
@@ -827,7 +827,7 @@ class QQBridge {
   }
 
   send(chat, text, options = {}) {
-    const status = options.status === false ? '' : this.statusLine(chat)
+    const status = options.status === true ? this.statusLine(chat) : ''
     const body = status.length > 0 ? `${status}\n\n${text}` : text
     const chain = chat.sendChain
       .then(() => this.deliver(chat, body, options))
