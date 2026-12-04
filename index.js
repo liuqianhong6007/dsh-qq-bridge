@@ -54,7 +54,6 @@ const QQ_PANEL_ITEMS = [
   { type: 'command', name: '新建', desc: '新建会话' },
   { type: 'command', name: '状态', desc: '查看当前会话状态' },
   { type: 'command', name: '帮助', desc: '查看命令帮助' },
-  { type: 'command', name: '新建工作区', desc: '输入绝对路径创建工作区' },
   { type: 'command', name: '退出', desc: '退出当前会话绑定' },
 ]
 
