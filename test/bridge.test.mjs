@@ -30,7 +30,11 @@ function createHarness(overrides = {}) {
   ]
   const gateway = {
     sendText: async (scope, text, options = {}) => {
-      sent.push({ scope, text, options })
+      sent.push({ scope, text, options, markdown: false })
+      return { id: `out-${sent.length}` }
+    },
+    sendMarkdown: async (scope, text, options = {}) => {
+      sent.push({ scope, text, options, markdown: true })
       return { id: `out-${sent.length}` }
     },
     start: () => Promise.resolve(),
@@ -117,6 +121,44 @@ test('assistant output is buffered and sent on turn/end', async () => {
   assert.equal(chat.awaiting, undefined)
   assert.match(sent.at(-1).text, /第一条/)
   assert.match(sent.at(-1).text, /第二条/)
+  assert.equal(sent.at(-1).markdown, true)
+})
+
+test('markdown output can be disabled by config', async () => {
+  const harness = createHarness({ config: { markdown: false } })
+  const { bridge, chat, sent } = harness
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, 'hi')
+  bridge.onSessionEvent({ id: 's1' }, {
+    type: 'assistant/message',
+    data: { message: { content: [{ type: 'text', text: '纯文本回复' }] } },
+  })
+  bridge.onSessionEvent({ id: 's1' }, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+  await chat.sendChain
+  assert.match(sent.at(-1).text, /纯文本回复/)
+  assert.equal(sent.at(-1).markdown, false)
+})
+
+test('markdown send failure falls back to plain text', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent, gateway } = harness
+  gateway.sendMarkdown = async () => {
+    throw new Error('markdown not permitted')
+  }
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, 'hi')
+  bridge.onSessionEvent({ id: 's1' }, {
+    type: 'assistant/message',
+    data: { message: { content: [{ type: 'text', text: '降级回复' }] } },
+  })
+  bridge.onSessionEvent({ id: 's1' }, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+  await chat.sendChain
+  assert.match(sent.at(-1).text, /降级回复/)
+  assert.equal(sent.at(-1).markdown, false)
 })
 
 test('new session reuses the selected workspace', async () => {
@@ -186,6 +228,8 @@ test('normalizeConfig falls back to defaults and environment secret', () => {
   assert.equal(options.maxMenuItems, 8)
   assert.equal(options.environment, 'production')
   assert.equal(options.autoApprove, false)
+  assert.equal(options.markdown, true)
+  assert.equal(normalizeConfig({ appId: 'a', markdown: false }).markdown, false)
   delete process.env.QQ_BRIDGE_TEST_SECRET
 })
 

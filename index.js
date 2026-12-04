@@ -73,6 +73,7 @@ function normalizeConfig(raw) {
     approvalTimeoutMs: clampInt(source.approvalTimeoutMs, 30000, 1800000, 600000),
     autoApprove: source.autoApprove === true,
     allowActiveMessages: source.allowActiveMessages !== false,
+    markdown: source.markdown !== false,
     verboseTools: source.verboseTools === true,
   }
 }
@@ -579,7 +580,7 @@ class QQBridge {
     chat.buffer = []
     if (text.length === 0) text = notice || '（本轮结束，没有文本输出）'
     else if (event.data?.reason?.kind === 'error') text = `${text}\n\n${notice}`
-    void this.send(chat, `🤖 ${text}`)
+    void this.send(chat, text, { markdown: true })
   }
 
   onApproval(request, next) {
@@ -658,9 +659,9 @@ class QQBridge {
     }
   }
 
-  send(chat, text) {
+  send(chat, text, options = {}) {
     const chain = chat.sendChain
-      .then(() => this.deliver(chat, text))
+      .then(() => this.deliver(chat, text, options))
       .catch((error) => {
         this.log('error', `send failed: ${errorMessage(error)}`)
       })
@@ -668,7 +669,7 @@ class QQBridge {
     return chain
   }
 
-  async deliver(chat, text) {
+  async deliver(chat, text, options = {}) {
     const cleaned = String(text ?? '').trim()
     if (cleaned.length === 0) return
     const parts = chunkText(cleaned, this.options.maxReplyChars)
@@ -679,31 +680,53 @@ class QQBridge {
       if (index === count - 1 && omitted > 0) {
         part += `\n…（内容较长，已省略 ${omitted} 段）`
       }
-      await this.deliverOne(chat, part)
+      await this.deliverOne(chat, part, options)
     }
   }
 
-  async deliverOne(chat, text) {
+  async deliverOne(chat, text, options = {}) {
     const inbound = chat.inbound
     const now = Date.now()
-    const passive = inbound !== undefined
+    const canPassive = inbound !== undefined
       && now - inbound.at < inbound.windowMs
       && inbound.replies < PASSIVE_REPLY_LIMIT
+    const wantsMarkdown = options.markdown === true && this.options.markdown === true
 
-    if (passive) {
-      const sequence = inbound.replies + 1
-      inbound.replies += 1
-      try {
-        await this.gateway.sendText(chat.scope, text, { msgId: inbound.msgId, msgSeq: sequence })
-        return
-      } catch (error) {
-        this.log('warn', `passive reply failed (seq ${sequence}): ${errorMessage(error)}`)
+    if (canPassive) {
+      if (wantsMarkdown) {
+        const sequence = inbound.replies + 1
+        inbound.replies += 1
+        try {
+          await this.gateway.sendMarkdown(chat.scope, text, { msgId: inbound.msgId, msgSeq: sequence })
+          return
+        } catch (error) {
+          this.log('warn', `passive markdown failed (seq ${sequence}): ${errorMessage(error)}`)
+        }
+      }
+      if (inbound.replies < PASSIVE_REPLY_LIMIT) {
+        const sequence = inbound.replies + 1
+        inbound.replies += 1
+        try {
+          await this.gateway.sendText(chat.scope, text, { msgId: inbound.msgId, msgSeq: sequence })
+          return
+        } catch (error) {
+          this.log('warn', `passive reply failed (seq ${sequence}): ${errorMessage(error)}`)
+        }
       }
     }
 
     if (!this.options.allowActiveMessages) {
       this.log('warn', 'dropped a reply: passive window exhausted and active messages disabled')
       return
+    }
+
+    if (wantsMarkdown) {
+      try {
+        await this.gateway.sendMarkdown(chat.scope, text)
+        return
+      } catch (error) {
+        this.log('warn', `active markdown failed: ${errorMessage(error)}`)
+      }
     }
     try {
       await this.gateway.sendText(chat.scope, text)

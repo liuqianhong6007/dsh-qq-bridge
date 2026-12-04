@@ -13,4 +13,5 @@
         approvalTimeoutMs: 600000
         autoApprove: false
         allowActiveMessages: true
+        markdown: true
         verboseTools: false

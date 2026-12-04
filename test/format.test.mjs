@@ -89,3 +89,38 @@ test('sendText rejects an empty message', async () => {
   const gateway = new QQGateway({ appId: '1', clientSecret: 's' })
   await assert.rejects(() => gateway.sendText({ kind: 'user', openid: 'U' }, '   '))
 })
+
+test('sendMarkdown builds a C2C passive markdown message', async () => {
+  const gateway = new QQGateway({ appId: '1', clientSecret: 's' })
+  const calls = []
+  gateway.apiRequest = async (method, path, body) => {
+    calls.push({ method, path, body })
+    return { id: 'msg' }
+  }
+  await gateway.sendMarkdown({ kind: 'user', openid: 'USER' }, '# 标题\n**粗体**', { msgId: 'M1', msgSeq: 3 })
+  assert.deepEqual(calls, [{
+    method: 'POST',
+    path: '/v2/users/USER/messages',
+    body: { msg_type: 2, markdown: { content: '# 标题\n**粗体**' }, msg_id: 'M1', msg_seq: 3 },
+  }])
+})
+
+test('sendMarkdown builds a group markdown message', async () => {
+  const gateway = new QQGateway({ appId: '1', clientSecret: 's' })
+  const calls = []
+  gateway.apiRequest = async (method, path, body) => {
+    calls.push({ method, path, body })
+    return {}
+  }
+  await gateway.sendMarkdown({ kind: 'group', groupOpenid: 'GROUP' }, '**hi**')
+  assert.deepEqual(calls, [{
+    method: 'POST',
+    path: '/v2/groups/GROUP/messages',
+    body: { msg_type: 2, markdown: { content: '**hi**' } },
+  }])
+})
+
+test('sendMarkdown rejects an empty message', async () => {
+  const gateway = new QQGateway({ appId: '1', clientSecret: 's' })
+  await assert.rejects(() => gateway.sendMarkdown({ kind: 'user', openid: 'U' }, '  '))
+})
