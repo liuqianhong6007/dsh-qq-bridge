@@ -21,7 +21,7 @@
    - `plugin_manager` 列出 `qq-bridge` 为 `active`
    - 用 `scripts/check-gateway.mjs` 或真实 QQ 私聊 `/whoami` 验证网关和收发
    - 拿到 `user_openid` 和群 `group_openid` 后填回白名单，再次重载
-6. 不要提交或打印 `AppSecret`；不要在两个环境同时运行同一个 QQ 机器人（会争抢同一网关会话）。新环境建议使用单独的机器人，或先停掉旧环境。
+6. 不要提交或打印 `AppSecret`；不要在两个环境同时运行同一个 QQ 机器人（会争抢同一网关会话）。插件有按 AppID 的本机锁，能阻止同一台机器重复启动，但**不跨机器**；根办法是每个环境使用不同的机器人，或者把 `lockDir` 指向共享目录（不作为强保证）。
 
 ---
 

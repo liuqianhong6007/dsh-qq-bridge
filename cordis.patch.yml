@@ -20,5 +20,8 @@
         commandPanel: true
         workspaceCreate: true
         workspaceRoot: ''
+        instanceLock: true
+        lockDir: ''
+        instanceId: ''
         statusLine: true
         verboseTools: false

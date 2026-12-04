@@ -7,9 +7,10 @@
  */
 
 import { promises as fsp } from 'node:fs'
-import { homedir } from 'node:os'
+import { homedir, hostname } from 'node:os'
 import nodePath from 'node:path'
 
+import { acquireInstanceLock } from './lib/instance-lock.js'
 import { QQGateway } from './lib/qq-gateway.js'
 import {
   chunkText,
@@ -135,6 +136,9 @@ function normalizeConfig(raw) {
     bottomMenu: source.bottomMenu !== false,
     commandPanel: source.commandPanel !== false,
     workspaceCreate: source.workspaceCreate !== false,
+    instanceLock: source.instanceLock !== false,
+    lockDir: asString(source.lockDir) || nodePath.join(homedir(), '.dsh', 'qq-bridge-locks'),
+    instanceId: asString(source.instanceId) || `${hostname()}:${process.pid}`,
     workspaceRoot: (() => {
       const root = expandHomePath(source.workspaceRoot)
       return nodePath.isAbsolute(root) ? root : nodePath.join(homedir(), 'projects')
@@ -1193,6 +1197,30 @@ export function apply(ctx, config) {
       '[qq-bridge] 未配置 appId/clientSecret，插件保持空闲。请在插件配置中填入 QQ 开放平台的 AppID 与 ClientSecret。',
     )
     return
+  }
+
+  if (options.instanceLock) {
+    let lock
+    try {
+      lock = acquireInstanceLock({
+        lockDir: options.lockDir,
+        appId: options.appId,
+        instanceId: options.instanceId,
+      })
+    } catch (error) {
+      ctx.logger?.error?.(`[qq-bridge] 获取实例锁失败：${errorMessage(error)}`)
+      return
+    }
+    if (!lock.ok) {
+      const holder = lock.holder
+      ctx.logger?.error?.(
+        `[qq-bridge] 机器人 ${options.appId} 已被另一个 DSH 实例占用`
+        + `（${holder?.hostname ?? '?'} / PID ${holder?.pid ?? '?'} / ${holder?.instanceId ?? '?'}）。`
+        + ' 本实例保持空闲；请停止另一个实例，或为新环境使用不同的机器人。',
+      )
+      return
+    }
+    ctx.effect(() => () => lock.release())
   }
 
   const logger = {

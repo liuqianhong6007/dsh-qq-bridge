@@ -22,4 +22,7 @@
     statusLine: true
     workspaceCreate: true
     workspaceRoot: '/absolute/path/to/workspaces'
+    instanceLock: true
+    lockDir: ''
+    instanceId: ''
     verboseTools: false
