@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { promises as fsp } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { QQ_MENU_ITEMS, QQ_PANEL_ITEMS, QQBridge, normalizeConfig } from '../index.js'
@@ -283,6 +283,10 @@ test('normalizeConfig falls back to defaults and environment secret', () => {
   assert.equal(normalizeConfig({ appId: 'a', bottomMenu: false }).bottomMenu, false)
   assert.equal(normalizeConfig({ appId: 'a', commandPanel: false }).commandPanel, false)
   assert.equal(normalizeConfig({ appId: 'a', workspaceCreate: false }).workspaceCreate, false)
+  assert.equal(
+    normalizeConfig({ appId: 'a', workspaceRoot: '~/projects' }).workspaceRoot,
+    path.join(homedir(), 'projects'),
+  )
   delete process.env.QQ_BRIDGE_TEST_SECRET
 })
 
@@ -404,6 +408,42 @@ test('creates a workspace from an absolute path in private chat', async () => {
     assert.equal(stat.isDirectory(), true)
   } finally {
     await fsp.rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('creates a workspace by short name under workspaceRoot', async () => {
+  const root = path.join(tmpdir(), `dsh-qq-root-${Date.now()}`)
+  const harness = createHarness({ config: { workspaceRoot: root } })
+  const { bridge, chat, ctx, workspace } = harness
+  const created = { id: 'w4', title: 'demo', path: path.join(root, 'demo'), sessionIds: [] }
+  ctx.workspaceRegistry.create = async (target, title) => {
+    created.path = target
+    created.title = title
+    return created
+  }
+  ctx.workspaceRegistry.get = (id) => (
+    id === 'w1' ? workspace : id === 'w4' ? created : undefined
+  )
+  try {
+    await bridge.handleMessage(chat, '/newworkspace demo')
+    assert.equal(chat.workspaceId, 'w4')
+    assert.equal(await fsp.realpath(created.path), await fsp.realpath(path.join(root, 'demo')))
+  } finally {
+    await fsp.rm(root, { recursive: true, force: true })
+  }
+})
+
+test('new-workspace usage lists the workspace root', async () => {
+  const root = path.join(tmpdir(), `dsh-qq-usage-${Date.now()}`)
+  await fsp.mkdir(path.join(root, 'existing'), { recursive: true })
+  const harness = createHarness({ config: { workspaceRoot: root } })
+  const { bridge, chat, sent } = harness
+  try {
+    await bridge.handleMessage(chat, '/newworkspace')
+    assert.match(sent.at(-1).text, /工作区根目录/)
+    assert.match(sent.at(-1).text, /existing/)
+  } finally {
+    await fsp.rm(root, { recursive: true, force: true })
   }
 })
 

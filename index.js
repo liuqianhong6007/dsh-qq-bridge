@@ -65,6 +65,15 @@ function asString(value) {
   return typeof value === 'string' ? value.trim() : ''
 }
 
+function expandHomePath(value) {
+  const text = asString(value)
+  if (text === '~') return homedir()
+  if (text.startsWith('~/') || text.startsWith('~' + '\\')) {
+    return nodePath.join(homedir(), text.slice(2))
+  }
+  return text
+}
+
 function stringList(value) {
   if (!Array.isArray(value)) return []
   return value.map((item) => asString(String(item ?? ''))).filter((item) => item.length > 0)
@@ -102,6 +111,10 @@ function normalizeConfig(raw) {
     bottomMenu: source.bottomMenu !== false,
     commandPanel: source.commandPanel !== false,
     workspaceCreate: source.workspaceCreate !== false,
+    workspaceRoot: (() => {
+      const root = expandHomePath(source.workspaceRoot)
+      return nodePath.isAbsolute(root) ? root : nodePath.join(homedir(), 'projects')
+    })(),
     statusLine: source.statusLine !== false,
     verboseTools: source.verboseTools === true,
   }
@@ -407,16 +420,31 @@ class QQBridge {
     }
     const input = String(rawPath ?? '').trim().replace(/^["'“”‘’]+|["'“”‘’]+$/g, '').trim()
     if (input.length === 0) {
-      await this.send(chat, '用法：/newworkspace /绝对/路径\n例如：/newworkspace /Users/you/projects/demo\n目录不存在时会自动创建。')
+      const root = this.options.workspaceRoot
+      let existing = ''
+      try {
+        const entries = await fsp.readdir(root, { withFileTypes: true })
+        const dirs = entries.filter((entry) => entry.isDirectory()).slice(0, 12).map((entry) => entry.name)
+        if (dirs.length > 0) existing = `\n已有子目录：${dirs.join('、')}`
+      } catch {
+        // the root may not exist yet
+      }
+      await this.send(chat, [
+        '用法：',
+        '/newworkspace demo          → 在根目录下创建 demo',
+        '/newworkspace /绝对/路径    → 指定任意绝对路径',
+        `工作区根目录：${root}${existing}`,
+        '目录不存在时会自动创建。',
+      ].join('\n'))
       return
     }
-    let target = input
-    if (target === '~') target = homedir()
-    else if (target.startsWith('~/') || target.startsWith('~' + '\\')) {
-      target = nodePath.join(homedir(), target.slice(2))
-    }
+
+    const simpleName = !/[\\/]/.test(input) && input !== '.' && input !== '..' && !input.startsWith('~')
+    const target = simpleName
+      ? nodePath.join(this.options.workspaceRoot, input)
+      : expandHomePath(input)
     if (!nodePath.isAbsolute(target)) {
-      await this.send(chat, '请提供绝对路径，例如 /Users/you/projects/demo。')
+      await this.send(chat, '请只写一个名称（会放在工作区根目录下），或提供绝对路径。')
       return
     }
     try {
@@ -436,7 +464,7 @@ class QQBridge {
         await this.send(chat, '不能把文件系统根目录作为工作区。')
         return
       }
-      const title = nodePath.basename(canonical) || 'workspace'
+      const title = simpleName ? input : (nodePath.basename(canonical) || 'workspace')
       const workspace = await this.ctx.workspaceRegistry.create(canonical, title)
       this.unbindSession(chat)
       chat.workspaceId = workspace.id

@@ -19,5 +19,6 @@
         bottomMenu: true
         commandPanel: true
         workspaceCreate: true
+        workspaceRoot: ''
         statusLine: true
         verboseTools: false
