@@ -36,6 +36,7 @@ const HELP_TEXT = [
   '/newworkspace <绝对路径>  新建并进入工作区（自动创建目录，仅私聊）',
   '/use N 进入第 N 个会话',
   '/status 查看当前会话状态',
+  '/model 查看/切换当前模型',
   '/stop  停止当前回合',
   '/end   结束当前 QQ 会话绑定',
   '/whoami 查看你的 OpenID',
@@ -46,6 +47,7 @@ const HELP_TEXT = [
 
 const QQ_MENU_ITEMS = [
   { type: 'send_message', name: '菜单', send_message: '/menu' },
+  { type: 'send_message', name: '模型', send_message: '/model' },
   { type: 'send_message', name: '退出会话', send_message: '/end' },
 ]
 
@@ -104,10 +106,11 @@ const INTERNAL_HISTORY_BLOCKS = /<(system-reminder|available_skills|environment_
 const BRIDGE_COMMANDS = new Set([
   'menu', 'start', 'w', 'ws', 'list', 'sessions', 'new', 'use', 'resume',
   'status', 'stop', 'end', 'help', 'whoami', 'newworkspace', 'addworkspace',
+  'model', 'models',
   'y', 'yes', 'n', 'no',
   '菜单', '开始', '工作区', '工作区列表', '会话', '会话列表', '列表',
   '新建', '新会话', '新建会话', '状态', '停止', '结束', '退出', '帮助',
-  '我是谁', '新建工作区', '添加工作区', '同意', '允许', '拒绝', '不同意',
+  '我是谁', '新建工作区', '添加工作区', '模型', '切换模型', '同意', '允许', '拒绝', '不同意',
 ])
 
 function cleanHistoryUserText(value) {
@@ -120,6 +123,11 @@ function isBridgeCommand(value) {
   const first = String(value ?? '').trim().split(/\s+/)[0]?.toLowerCase()
   if (first === undefined || first.length === 0) return false
   return BRIDGE_COMMANDS.has(first) || BRIDGE_COMMANDS.has(first.replace(/^[／/]/, ''))
+}
+
+function modelLabel(selection) {
+  if (selection === undefined || selection === null || typeof selection.model !== 'string') return '未知'
+  return selection.provider ? `${selection.model}（${selection.provider}）` : selection.model
 }
 
 function stringList(value) {
@@ -167,6 +175,7 @@ function normalizeConfig(raw) {
       return nodePath.isAbsolute(root) ? root : nodePath.join(homedir(), 'projects')
     })(),
     statusLine: source.statusLine !== false,
+    modelInStatus: source.modelInStatus !== false,
     historyMessages: clampInt(source.historyMessages, 0, 20, 6),
     historyChars: clampInt(source.historyChars, 50, 1000, 300),
     historyInGroup: source.historyInGroup === true,
@@ -240,6 +249,8 @@ class QQBridge {
         workspaceTitle: undefined,
         sessionId: undefined,
         sessionTitle: undefined,
+        model: undefined,
+        modelChoices: [],
         menu: { mode: 'idle', workspaceIds: [], sessionIds: [] },
         inbound: undefined,
         sendChain: Promise.resolve(),
@@ -262,6 +273,7 @@ class QQBridge {
     if (chat.sessionId !== undefined) this.bindings.delete(String(chat.sessionId))
     chat.sessionId = String(sessionId)
     chat.sessionTitle = title
+    chat.model = this.defaultModelSelection()
     chat.awaiting = undefined
     chat.buffer = []
     this.bindings.set(chat.sessionId, chat.key)
@@ -271,6 +283,7 @@ class QQBridge {
     if (chat.sessionId !== undefined) this.bindings.delete(String(chat.sessionId))
     chat.sessionId = undefined
     chat.sessionTitle = undefined
+    chat.model = undefined
     chat.awaiting = undefined
     chat.buffer = []
   }
@@ -346,6 +359,11 @@ class QQBridge {
 
       if (chat.menu.mode === 'browse') {
         await this.handleBrowse(chat, text)
+        return
+      }
+
+      if (chat.menu.mode === 'models') {
+        await this.handleModelMenu(chat, text)
         return
       }
 
@@ -443,6 +461,11 @@ class QQBridge {
     }
     if (firstWord === '/status' || lower === 'status' || bare === '状态') {
       await this.showStatus(chat)
+      return true
+    }
+    if (firstWord === '/model' || firstWord === '/models' || lower === 'model' || lower === 'models'
+      || bare === '模型' || bare === '切换模型') {
+      await this.showModels(chat)
       return true
     }
     if (firstWord === '/stop' || lower === 'stop' || bare === '停止') {
@@ -678,6 +701,101 @@ class QQBridge {
     }
   }
 
+  async showModels(chat) {
+    if (chat.sessionId === undefined) {
+      await this.send(chat, '当前没有绑定会话。请先 /menu 选择会话。')
+      return
+    }
+    if (typeof this.ctx.sessionController.modelCatalog !== 'function') {
+      await this.send(chat, '当前 DSH 不支持模型目录。')
+      return
+    }
+    let catalog
+    try {
+      catalog = await this.ctx.sessionController.modelCatalog()
+    } catch (error) {
+      await this.send(chat, `读取模型目录失败：${truncate(errorMessage(error), 300)}`)
+      return
+    }
+    const choices = []
+    for (const group of catalog?.groups ?? []) {
+      for (const model of group?.models ?? []) {
+        choices.push({
+          provider: group.id,
+          providerName: group.name ?? group.id,
+          model: model.id,
+          name: model.name ?? model.id,
+        })
+      }
+    }
+    if (choices.length === 0) {
+      await this.send(chat, '没有可用的模型。')
+      return
+    }
+    const shown = choices.slice(0, 20)
+    chat.modelChoices = shown
+    chat.menu = { mode: 'models', workspaceIds: [], sessionIds: [] }
+    if (chat.model === undefined && catalog?.default?.provider && catalog?.default?.model) {
+      chat.model = { provider: catalog.default.provider, model: catalog.default.model }
+    }
+    const lines = [`当前模型：${modelLabel(chat.model ?? catalog?.default)}`, '', '可用模型：']
+    shown.forEach((choice, index) => {
+      lines.push(`${index + 1}. ${choice.name}（${choice.providerName}）`)
+    })
+    if (choices.length > shown.length) {
+      lines.push(`（共 ${choices.length} 个，仅显示前 ${shown.length} 个）`)
+    }
+    lines.push('', '回复序号切换；b 返回；x 取消。')
+    const items = shown.slice(0, 8).map((choice, index) => ({
+      label: choice.name,
+      data: String(index + 1),
+    }))
+    await this.sendMenu(chat, lines.join('\n'), items, [
+      { label: '返回', data: 'b' },
+      { label: '取消', data: 'x' },
+    ])
+  }
+
+  async handleModelMenu(chat, text) {
+    const raw = text.trim()
+    const lower = raw.toLowerCase()
+    if (lower === 'b' || lower === 'x' || raw === '返回' || raw === '取消') {
+      chat.menu = { mode: 'idle', workspaceIds: [], sessionIds: [] }
+      chat.modelChoices = []
+      await this.send(chat, lower === 'x' || raw === '取消' ? '已取消模型切换。' : '已返回。')
+      return
+    }
+    const index = parseIndex(raw, chat.modelChoices.length)
+    if (index === undefined) {
+      await this.send(chat, '请回复模型序号，或 b 返回 / x 取消。')
+      return
+    }
+    if (chat.sessionId === undefined) {
+      chat.menu = { mode: 'idle', workspaceIds: [], sessionIds: [] }
+      chat.modelChoices = []
+      await this.send(chat, '当前没有绑定会话。')
+      return
+    }
+    if (typeof this.ctx.sessionController.selectModel !== 'function') {
+      await this.send(chat, '当前 DSH 不支持切换模型。')
+      return
+    }
+    const choice = chat.modelChoices[index]
+    try {
+      const result = await this.ctx.sessionController.selectModel({
+        sessionId: chat.sessionId,
+        provider: choice.provider,
+        model: choice.model,
+      })
+      chat.model = result?.selected ?? { provider: choice.provider, model: choice.model }
+      chat.menu = { mode: 'idle', workspaceIds: [], sessionIds: [] }
+      chat.modelChoices = []
+      await this.send(chat, `✅ 已切换模型为 ${modelLabel(chat.model)}。`)
+    } catch (error) {
+      await this.send(chat, `切换模型失败：${truncate(errorMessage(error), 300)}`)
+    }
+  }
+
   async showWorkspaces(chat, intro) {
     let workspaces = []
     try {
@@ -781,10 +899,24 @@ class QQBridge {
     ])
   }
 
+  defaultModelSelection() {
+    try {
+      const service = typeof this.ctx.get === 'function' ? this.ctx.get('agentDefaultModel') : undefined
+      const selection = service?.currentSelection?.()
+      if (selection?.provider && selection?.model) {
+        return { provider: selection.provider, model: selection.model }
+      }
+    } catch {
+      // the service may be absent or temporarily unavailable
+    }
+    return undefined
+  }
+
   async recentHistoryLines(chat, sessionId) {
-    if (this.options.historyMessages <= 0) return []
-    if (chat.scope.kind === 'group' && !this.options.historyInGroup) return []
-    if (typeof this.ctx.sessionController.events !== 'function') return []
+    const empty = { entries: [], model: undefined }
+    if (this.options.historyMessages <= 0) return empty
+    if (chat.scope.kind === 'group' && !this.options.historyInGroup) return empty
+    if (typeof this.ctx.sessionController.events !== 'function') return empty
     let page
     try {
       page = await this.ctx.sessionController.events({
@@ -793,10 +925,24 @@ class QQBridge {
       }, AbortSignal.timeout(15_000))
     } catch (error) {
       this.log('warn', `read recent history failed: ${errorMessage(error)}`)
-      return []
+      return empty
     }
     const records = Array.isArray(page?.records) ? page.records : []
     const events = records.map((record) => (record?.type === 'event' ? record.event : record))
+    let model
+    for (const event of events) {
+      if (event?.type === 'request/header') {
+        const config = event.data?.header?.config
+        if (config?.provider && config?.model) {
+          model = { provider: config.provider, model: config.model }
+        }
+      } else if (event?.type === 'assistant/message') {
+        const source = event.data?.message?.source
+        if (source?.provider && source?.model) {
+          model = { provider: source.provider, model: source.model }
+        }
+      }
+    }
     const lastAssistantIndex = new Map()
     events.forEach((event, index) => {
       if (event?.type !== 'assistant/message') return
@@ -820,10 +966,13 @@ class QQBridge {
       if (lastAssistantIndex.get(turn) !== index) return
       messages.push({ role: 'assistant', text })
     })
-    return messages.slice(-this.options.historyMessages).map((message) => ({
-      role: message.role,
-      text: truncate(message.text, this.options.historyChars),
-    }))
+    return {
+      entries: messages.slice(-this.options.historyMessages).map((message) => ({
+        role: message.role,
+        text: truncate(message.text, this.options.historyChars),
+      })),
+      model,
+    }
   }
 
   async selectSession(chat, index) {
@@ -843,10 +992,11 @@ class QQBridge {
     this.bindSession(chat, sessionId, title)
     chat.menu = { mode: 'idle', workspaceIds: [], sessionIds: [] }
     const history = await this.recentHistoryLines(chat, sessionId)
+    if (history.model !== undefined) chat.model = history.model
     const lines = [`已进入会话「${truncate(title, 40)}」。`]
-    if (history.length > 0) {
+    if (history.entries.length > 0) {
       lines.push('', '📜 最近消息：')
-      for (const entry of history) {
+      for (const entry of history.entries) {
         lines.push('', entry.role === 'user' ? '👤 你' : '🤖 DSH', '', entry.text)
       }
     }
@@ -865,6 +1015,7 @@ class QQBridge {
       const value = await this.ctx.sessionController.create(request)
       const sessionId = String(value.sessionId)
       this.bindSession(chat, sessionId, '新会话')
+      chat.model = this.defaultModelSelection()
       chat.menu = { mode: 'idle', workspaceIds: [], sessionIds: [] }
       await this.send(
         chat,
@@ -926,6 +1077,7 @@ class QQBridge {
       `工作区：${chat.workspaceTitle ?? '(未选择)'}`,
       `会话：${chat.sessionTitle ?? chat.sessionId}`,
       `状态：${running}${pending}`,
+      `模型：${chat.model ? `${chat.model.provider} / ${chat.model.model}` : '未知'}`,
     ]
     await this.send(chat, lines.join('\n'))
   }
@@ -1024,6 +1176,10 @@ class QQBridge {
     if (chat.awaiting === undefined) return
 
     if (event.type === 'assistant/message') {
+      const source = event.data?.message?.source
+      if (source?.provider && source?.model) {
+        chat.model = { provider: source.provider, model: source.model }
+      }
       const text = extractText(event.data?.message?.content).trim()
       if (text.length > 0) chat.buffer.push(text)
       return
@@ -1181,7 +1337,10 @@ class QQBridge {
     const workspace = truncate(chat.workspaceTitle ?? '', 24)
     if (chat.sessionId === undefined) return '📍 当前未绑定会话'
     const session = truncate(chat.sessionTitle ?? `会话 ${String(chat.sessionId).slice(-6)}`, 24)
-    return `📍 当前会话：${workspace ? `${workspace} / ` : ''}${session}`
+    const model = this.options.modelInStatus && chat.model?.model
+      ? ` · 模型：${truncate(chat.model.model, 30)}`
+      : ''
+    return `📍 当前会话：${workspace ? `${workspace} / ` : ''}${session}${model}`
   }
 
   send(chat, text, options = {}) {

@@ -59,7 +59,23 @@ function createHarness(overrides = {}) {
       events: async () => ({ records: [] }),
       state: async () => ({ running: false, pendingInput: [] }),
       cancel: () => ({ accepted: true }),
+      modelCatalog: async () => ({
+        default: { provider: 'p', model: 'm' },
+        groups: [
+          {
+            id: 'p',
+            name: 'Provider P',
+            models: [{ id: 'm', name: 'Model M' }, { id: 'm2', name: 'Model M2' }],
+          },
+        ],
+      }),
+      selectModel: async (request) => ({ selected: { provider: request.provider, model: request.model } }),
     },
+    get: (name) => (
+      name === 'agentDefaultModel'
+        ? { currentSelection: () => ({ provider: 'p', model: 'm' }) }
+        : undefined
+    ),
     ...overrides.ctx,
   }
   const options = normalizeConfig({
@@ -256,6 +272,46 @@ test('selecting an existing session includes the latest messages', async () => {
   assert.match(sent.at(-1).text, /👤 你\n\n之前的问题/)
   assert.match(sent.at(-1).text, /🤖 DSH\n\n之前的回答/)
   assert.equal(sent.at(-1).markdown, true)
+})
+
+test('model command lists and switches the current model', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent, ctx } = harness
+  let selected
+  ctx.sessionController.selectModel = async (request) => {
+    selected = request
+    return { selected: { provider: request.provider, model: request.model } }
+  }
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '1')
+
+  await bridge.handleMessage(chat, '/模型')
+  assert.equal(chat.menu.mode, 'models')
+  assert.match(sent.at(-1).text, /当前模型：m/)
+  assert.match(sent.at(-1).text, /Model M2/)
+
+  await bridge.handleMessage(chat, '2')
+  assert.equal(selected.provider, 'p')
+  assert.equal(selected.model, 'm2')
+  assert.match(sent.at(-1).text, /已切换模型为 m2/)
+  assert.equal(chat.model.model, 'm2')
+
+  await bridge.handleMessage(chat, 'hi')
+  assert.equal(chat.awaiting !== undefined, true)
+  bridge.onSessionEvent({ id: 's1' }, {
+    type: 'assistant/message',
+    data: {
+      turn: 1,
+      message: {
+        source: { provider: 'p', model: 'm2' },
+        content: [{ type: 'text', text: '模型回复' }],
+      },
+    },
+  })
+  bridge.onSessionEvent({ id: 's1' }, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+  await chat.sendChain
+  assert.match(sent.at(-1).text, /^📍 当前会话：misc \/ 修登录 · 模型：m2/)
 })
 
 test('new session reuses the selected workspace', async () => {

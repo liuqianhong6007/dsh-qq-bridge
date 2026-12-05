@@ -27,4 +27,5 @@
         historyChars: 300
         historyInGroup: false
         statusLine: true
+        modelInStatus: true
         verboseTools: false

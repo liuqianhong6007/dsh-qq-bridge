@@ -20,6 +20,7 @@
     bottomMenu: true
     commandPanel: true
     statusLine: true
+    modelInStatus: true
     workspaceCreate: true
     workspaceRoot: '/absolute/path/to/workspaces'
     instanceLock: true
