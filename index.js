@@ -30,18 +30,18 @@ const MAX_SEND_PARTS = 4
 
 const HELP_TEXT = [
   'DSH QQ 桥使用说明',
-  '/workspace  切换工作区',
-  '/list  查看当前工作区会话',
-  '/sessions 查看所有工作区的会话',
-  '/new   在当前工作区新建会话',
-  '/newworkspace <绝对路径>  新建并进入工作区（自动创建目录，仅私聊）',
-  '/use N 进入第 N 个会话',
-  '/status 查看当前会话状态',
-  '/model 查看/切换当前模型',
-  '/stop  停止当前回合',
-  '/end   结束当前 QQ 会话绑定',
-  '/whoami 查看你的 OpenID',
-  '/help  显示本说明',
+  '/workspace（工作区）  切换工作区',
+  '/sessions（会话）     查看所有工作区的会话',
+  '/list（列表）         查看当前工作区会话',
+  '/new（新建）          在当前工作区新建会话',
+  '/newworkspace（新建工作区） <名称或绝对路径>  新建并进入工作区（仅私聊）',
+  '/use（进入） N        进入第 N 个会话',
+  '/status（状态）       查看当前会话状态',
+  '/model（模型）        查看/切换当前模型',
+  '/stop（停止）         停止当前回合',
+  '/end（退出）          结束当前 QQ 会话绑定',
+  '/whoami（我是谁）     查看你的 OpenID',
+  '/help（帮助）         显示本说明',
   '直接发送文字即可与当前会话对话。',
   '审批提示时回复 /y 允许一次，/n 拒绝。',
 ].join('\n')
@@ -53,14 +53,14 @@ const QQ_MENU_ITEMS = [
 ]
 
 const QQ_PANEL_ITEMS = [
-  { type: 'command', name: '工作区', desc: '切换工作区' },
-  { type: 'command', name: '会话', desc: '查看所有工作区会话' },
-  { type: 'command', name: '新建', desc: '新建会话' },
-  { type: 'command', name: '新建工作区', desc: '浏览目录创建工作区' },
-  { type: 'command', name: '状态', desc: '查看当前会话状态' },
-  { type: 'command', name: '模型', desc: '查看/切换当前模型' },
-  { type: 'command', name: '帮助', desc: '查看命令帮助' },
-  { type: 'command', name: '退出', desc: '退出当前会话绑定' },
+  { type: 'command', name: '工作区', desc: '切换工作区 · /workspace' },
+  { type: 'command', name: '会话', desc: '所有工作区会话 · /sessions' },
+  { type: 'command', name: '新建', desc: '新建会话 · /new' },
+  { type: 'command', name: '新建工作区', desc: '创建目录 · /newworkspace' },
+  { type: 'command', name: '状态', desc: '会话状态 · /status' },
+  { type: 'command', name: '模型', desc: '切换模型 · /model' },
+  { type: 'command', name: '帮助', desc: '命令帮助 · /help' },
+  { type: 'command', name: '退出', desc: '解除绑定 · /end' },
 ]
 
 function sameItems(left, right, keyOf) {
@@ -355,7 +355,7 @@ class QQBridge {
   async handleMessage(chat, text) {
     try {
       if (text.length === 0) {
-        await this.send(chat, '请发送文字消息。回复 /workspace 选择工作区与会话。')
+        await this.send(chat, '请发送文字消息。回复 /workspace（工作区）选择工作区与会话。')
         return
       }
       if (await this.handleCommand(chat, text)) return
@@ -381,7 +381,7 @@ class QQBridge {
           await this.selectWorkspace(chat, index)
           return
         }
-        await this.send(chat, '请回复工作区序号，或 /workspace 重新查看。')
+        await this.send(chat, '请回复工作区序号，或 /workspace（工作区）重新查看。')
         return
       }
 
@@ -464,7 +464,7 @@ class QQBridge {
     if (firstWord === '/use' || firstWord === '/resume') {
       const index = parseIndex(rest, chat.menu.sessionIds.length)
       if (index === undefined) {
-        await this.send(chat, '用法：/use 序号（先用 /list 查看序号）')
+        await this.send(chat, '用法：/use（进入）序号（先用 /list（列表）查看序号）')
       } else {
         await this.selectSession(chat, index)
       }
@@ -486,7 +486,7 @@ class QQBridge {
     if (firstWord === '/end' || lower === 'end'
       || bare === '结束' || bare === '退出' || bare === '结束会话' || bare === '退出会话') {
       this.unbindSession(chat)
-      await this.send(chat, '已结束当前会话绑定。回复 /workspace 重新选择。')
+      await this.send(chat, '已结束当前会话绑定。回复 /workspace（工作区）重新选择。')
       return true
     }
     if (firstWord === '/y' || firstWord === '/yes' || bare === '同意' || bare === '允许'
@@ -714,7 +714,7 @@ class QQBridge {
 
   async showModels(chat) {
     if (chat.sessionId === undefined) {
-      await this.send(chat, '当前没有绑定会话。请先 /workspace 选择会话。')
+      await this.send(chat, '当前没有绑定会话。请先 /workspace（工作区）选择会话。')
       return
     }
     if (typeof this.ctx.sessionController.modelCatalog !== 'function') {
@@ -817,7 +817,7 @@ class QQBridge {
     }
     if (workspaces.length === 0) {
       chat.menu = { mode: 'idle', workspaceIds: [], sessionIds: [] }
-      await this.send(chat, '当前 DSH 还没有工作区。请先在桌面端添加工作区，然后回复 /workspace 重试。')
+      await this.send(chat, '当前 DSH 还没有工作区。请先在桌面端添加工作区，然后回复 /workspace（工作区）重试。')
       return
     }
     const shown = workspaces.slice(0, this.options.maxMenuItems)
@@ -1071,7 +1071,7 @@ class QQBridge {
   async selectSession(chat, index) {
     const sessionId = chat.menu.sessionIds[index]
     if (sessionId === undefined) {
-      await this.send(chat, '该序号无效，请回复 /list 重新查看。')
+      await this.send(chat, '该序号无效，请回复 /list（列表）重新查看。')
       return
     }
     let title = `会话 ${String(sessionId).slice(-6)}`
@@ -1093,7 +1093,7 @@ class QQBridge {
         lines.push('', entry.role === 'user' ? '👤 你' : '🤖 DSH', '', entry.text)
       }
     }
-    lines.push('', '直接发送文字即可对话；/status 查看状态，/workspace 切换，/end 退出。')
+    lines.push('', '直接发送文字即可对话；/status（状态）查看状态，/workspace（工作区）切换，/end（退出）退出。')
     await this.send(chat, lines.join('\n'), this.options.markdown ? { markdown: true } : {})
   }
 
@@ -1112,7 +1112,7 @@ class QQBridge {
       chat.menu = { mode: 'idle', workspaceIds: [], sessionIds: [] }
       await this.send(
         chat,
-        '已新建会话。\n直接发送文字开始对话；/status 查看状态，/workspace 切换，/end 退出。',
+        '已新建会话。\n直接发送文字开始对话；/status（状态）查看状态，/workspace（工作区）切换，/end（退出）退出。',
       )
     } catch (error) {
       await this.send(chat, `新建会话失败：${truncate(errorMessage(error), 300)}`)
@@ -1149,7 +1149,7 @@ class QQBridge {
 
   async showStatus(chat) {
     if (chat.sessionId === undefined) {
-      await this.send(chat, '当前没有绑定会话。回复 /workspace 选择。')
+      await this.send(chat, '当前没有绑定会话。回复 /workspace（工作区）选择。')
       return
     }
     let running = '未知'
