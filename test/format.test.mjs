@@ -127,7 +127,7 @@ test('sendMarkdown attaches a keyboard', async () => {
     calls.push({ method, path, body })
     return {}
   }
-  const keyboard = { content: { rows: [{ buttons: [{ id: 'b0', render_data: { label: '/menu' }, action: { type: 2, data: '/menu' } }] }] } }
+  const keyboard = { content: { rows: [{ buttons: [{ id: 'b0', render_data: { label: '/workspace' }, action: { type: 2, data: '/workspace' } }] }] } }
   await gateway.sendMarkdown({ kind: 'user', openid: 'U' }, '# 菜单', { keyboard })
   assert.deepEqual(calls[0].body.keyboard, keyboard)
 })

@@ -30,7 +30,7 @@ const MAX_SEND_PARTS = 4
 
 const HELP_TEXT = [
   'DSH QQ 桥使用说明',
-  '/workspace  切换工作区（/ws 也可用）',
+  '/workspace  切换工作区',
   '/list  查看当前工作区会话',
   '/sessions 查看所有工作区的会话',
   '/new   在当前工作区新建会话',
@@ -106,11 +106,11 @@ async function nearestExistingPath(target) {
 const INTERNAL_HISTORY_BLOCKS = /<(system-reminder|available_skills|environment_context|runtime-context|time-context)>[\s\S]*?<\/\1>/gi
 
 const BRIDGE_COMMANDS = new Set([
-  'menu', 'workspace', 'start', 'w', 'ws', 'list', 'sessions', 'new', 'use', 'resume',
+  'workspace', 'list', 'sessions', 'new', 'use', 'resume',
   'status', 'stop', 'end', 'help', 'whoami', 'newworkspace', 'addworkspace',
   'model', 'models',
   'y', 'yes', 'n', 'no',
-  '菜单', '开始', '工作区', '工作区列表', '会话', '会话列表', '列表',
+  '工作区', '工作区列表', '会话', '会话列表', '列表',
   '新建', '新会话', '新建会话', '状态', '停止', '结束', '退出', '帮助',
   '我是谁', '新建工作区', '添加工作区', '模型', '切换模型', '同意', '允许', '拒绝', '不同意',
 ])
@@ -426,9 +426,8 @@ class QQBridge {
       await this.send(chat, HELP_TEXT)
       return true
     }
-    if (firstWord === '/menu' || firstWord === '/workspace' || firstWord === '/start'
-      || firstWord === '/w' || firstWord === '/ws' || lower === 'workspace'
-      || bare === '菜单' || bare === '开始' || bare === '工作区' || bare === '工作区列表') {
+    if (firstWord === '/workspace' || lower === 'workspace'
+      || bare === '工作区' || bare === '工作区列表') {
       await this.showWorkspaces(chat)
       return true
     }

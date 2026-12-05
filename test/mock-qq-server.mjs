@@ -254,7 +254,7 @@ async function runScenario(socket) {
   }
 
   // Create a fresh session so the test never writes into an existing chat.
-  sendEvent(socket, '/menu', 'mock-6')
+  sendEvent(socket, '/workspace', 'mock-6')
   await waitForText('选择工作区')
   sendEvent(socket, '1', 'mock-7')
   await waitForText('回复序号进入会话')

@@ -222,7 +222,7 @@ test('history keeps final replies and strips internal prompts', async () => {
           data: { turn: 1, message: { content: [{ type: 'text', text: '最终回答' }] } },
         },
       },
-      { type: 'event', event: { type: 'user/message', data: { content: [{ type: 'text', text: '/menu' }] } } },
+      { type: 'event', event: { type: 'user/message', data: { content: [{ type: 'text', text: '/workspace' }] } } },
       {
         type: 'event',
         event: { type: 'user/message', data: { content: [{ type: 'text', text: '第二个问题' }] } },
@@ -246,7 +246,7 @@ test('history keeps final replies and strips internal prompts', async () => {
   assert.match(text, /第二回答/)
   assert.doesNotMatch(text, /我先看看/)
   assert.doesNotMatch(text, /system-reminder/)
-  assert.doesNotMatch(text, /👤 你\n\n\/menu/)
+  assert.doesNotMatch(text, /👤 你\n\n\/workspace/)
 })
 
 test('selecting an existing session includes the latest messages', async () => {
@@ -511,7 +511,7 @@ test('slash-prefixed Chinese quick commands are recognized', async () => {
   const harness = createHarness()
   const { bridge, chat, sent } = harness
 
-  await bridge.handleMessage(chat, '/菜单')
+  await bridge.handleMessage(chat, '/工作区')
   assert.match(sent.at(-1).text, /选择工作区/)
 
   await bridge.handleMessage(chat, '1')
