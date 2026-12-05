@@ -229,7 +229,7 @@ test('history keeps final replies and strips internal prompts', async () => {
   assert.match(text, /第二回答/)
   assert.doesNotMatch(text, /我先看看/)
   assert.doesNotMatch(text, /system-reminder/)
-  assert.doesNotMatch(text, /👤 你：\/menu/)
+  assert.doesNotMatch(text, /👤 你\n\n\/menu/)
 })
 
 test('selecting an existing session includes the latest messages', async () => {
@@ -253,8 +253,9 @@ test('selecting an existing session includes the latest messages', async () => {
   await bridge.handleMessage(chat, 'hi')
   await bridge.handleMessage(chat, '1')
   await bridge.handleMessage(chat, '1')
-  assert.match(sent.at(-1).text, /👤 你：之前的问题/)
-  assert.match(sent.at(-1).text, /🤖 DSH：之前的回答/)
+  assert.match(sent.at(-1).text, /👤 你\n\n之前的问题/)
+  assert.match(sent.at(-1).text, /🤖 DSH\n\n之前的回答/)
+  assert.equal(sent.at(-1).markdown, true)
 })
 
 test('new session reuses the selected workspace', async () => {

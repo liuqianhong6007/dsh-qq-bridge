@@ -820,10 +820,10 @@ class QQBridge {
       if (lastAssistantIndex.get(turn) !== index) return
       messages.push({ role: 'assistant', text })
     })
-    return messages.slice(-this.options.historyMessages).map((message) => {
-      const prefix = message.role === 'user' ? '👤 你：' : '🤖 DSH：'
-      return `${prefix}${truncate(message.text, this.options.historyChars)}`
-    })
+    return messages.slice(-this.options.historyMessages).map((message) => ({
+      role: message.role,
+      text: truncate(message.text, this.options.historyChars),
+    }))
   }
 
   async selectSession(chat, index) {
@@ -845,10 +845,13 @@ class QQBridge {
     const history = await this.recentHistoryLines(chat, sessionId)
     const lines = [`已进入会话「${truncate(title, 40)}」。`]
     if (history.length > 0) {
-      lines.push('', '📜 最近消息：', ...history)
+      lines.push('', '📜 最近消息：')
+      for (const entry of history) {
+        lines.push('', entry.role === 'user' ? '👤 你' : '🤖 DSH', '', entry.text)
+      }
     }
     lines.push('', '直接发送文字即可对话；/status 查看状态，/menu 切换，/end 退出。')
-    await this.send(chat, lines.join('\n'))
+    await this.send(chat, lines.join('\n'), this.options.markdown ? { markdown: true } : {})
   }
 
   async createSession(chat) {
