@@ -42,11 +42,11 @@
 - `cordis_inspect_query` `Config.listConfigs` 能返回 `packageDir`
 - QQ 私聊 `/whoami` 能收到 OpenID
 - 群聊 `@机器人 /whoami` 能收到群 OpenID
-- `/menu` 能列出工作区，工作区菜单带按钮
+- `/workspace` 能列出工作区，工作区菜单带按钮
 - 审批测试：让会话执行工作区外的写操作，QQ 收到 `🔐` 和「允许/拒绝」按钮
 
 ## 已知限制
 
-- 绑定是内存态，DSH 重启后需要重新 `/menu` 选会话。
+- 绑定是内存态，DSH 重启后需要重新 `/workspace` 选会话。
 - 同一机器人不建议多环境同时在线。
 - 真实凭证只放在 profile 补丁或环境变量中，不要提交到仓库。

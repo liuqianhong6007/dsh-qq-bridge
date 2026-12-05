@@ -48,6 +48,7 @@ function createHarness(overrides = {}) {
     workspaceRegistry: {
       list: () => [workspace],
       get: (id) => (id === 'w1' ? workspace : undefined),
+      archivedSessionIds: [],
     },
     sessionController: {
       list: async () => ({ items: sessions }),
@@ -314,6 +315,46 @@ test('model command lists and switches the current model', async () => {
   assert.match(sent.at(-1).text, /^📍 当前会话：misc \/ 修登录 · 模型：m2/)
 })
 
+test('archived and subagent sessions are hidden from the session list', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent, ctx } = harness
+  ctx.workspaceRegistry.archivedSessionIds = ['s2']
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  const text = sent.at(-1).text
+  assert.match(text, /修登录/)
+  assert.doesNotMatch(text, /写文档/)
+})
+
+test('sessions command lists sessions across workspaces and switches workspace', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent, ctx, workspace } = harness
+  const second = { id: 'w2', title: 'fn-music', path: '/tmp/fn', sessionIds: ['s3'] }
+  const cross = {
+    sessionId: 's3',
+    updatedAt: Date.parse('2026-12-05T00:00:00+08:00'),
+    running: false,
+    blank: false,
+    projections: { values: { title: '跨区会话' } },
+  }
+  ctx.workspaceRegistry.list = () => [workspace, second]
+  ctx.workspaceRegistry.get = (id) => (
+    id === 'w1' ? workspace : id === 'w2' ? second : undefined
+  )
+  const baseList = ctx.sessionController.list
+  ctx.sessionController.list = async () => ({ items: [...(await baseList()).items, cross] })
+
+  await bridge.handleMessage(chat, '/sessions')
+  assert.equal(chat.menu.mode, 'all-sessions')
+  assert.match(sent.at(-1).text, /跨区会话/)
+  assert.match(sent.at(-1).text, /fn-music/)
+
+  await bridge.handleMessage(chat, '1')
+  assert.equal(chat.workspaceId, 'w2')
+  assert.equal(chat.sessionId, 's3')
+  assert.match(sent.at(-1).text, /已进入会话「跨区会话」/)
+})
+
 test('new session reuses the selected workspace', async () => {
   const harness = createHarness()
   const { bridge, chat, sent } = harness
@@ -483,6 +524,13 @@ test('slash-prefixed Chinese quick commands are recognized', async () => {
 
   await bridge.handleMessage(chat, '/帮助')
   assert.match(sent.at(-1).text, /DSH QQ 桥使用说明/)
+})
+
+test('the /workspace alias lists workspaces', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent } = harness
+  await bridge.handleMessage(chat, '/workspace')
+  assert.match(sent.at(-1).text, /选择工作区/)
 })
 
 test('auto menu setup can skip the bottom menu or the command panels', async () => {

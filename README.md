@@ -16,7 +16,7 @@
 3. 在 DSH 中安装本目录：**插件** → **添加插件** → 选择 `dsh-qq-bridge` 目录。
 4. 在 DSH 的个人 profile 补丁（macOS 为 `~/.dsh/profiles/<profile>/cordis.patch.yml`）里按下面的示例覆盖 `qq-bridge` 行并填入凭证，然后重载插件或重启 DSH。
 5. 用你的 QQ 私聊机器人，发送 `/whoami`，把返回的 OpenID 填进 `allowedOpenids`（群聊则把群 OpenID 填进 `allowedGroupOpenids`），再次重载。
-6. 发送 `/menu` 开始选择工作区与会话。
+6. 发送 `/workspace` 开始选择工作区与会话。
 
 ### 连通性自检（可选）
 
@@ -49,7 +49,7 @@ node scripts/check-gateway.mjs <AppID> <ClientSecret>
     markdown: true                # 助手回复使用 QQ Markdown，失败自动降级纯文本
     buttons: true                 # 工作区/会话菜单附带指令按钮，失败降级纯文本
     menus: true                   # 总开关：自动配置 QQ 菜单/面板
-    bottomMenu: true              # 单聊底部自定义菜单（菜单 / 模型 / 退出会话）
+    bottomMenu: true              # 单聊底部自定义菜单（会话 / 工作区 / 模型）
     commandPanel: true            # 指令面板 + 输入 / 快捷指令 + 群聊面板
     workspaceCreate: true         # 允许在私聊里用 /newworkspace 创建工作区
     workspaceRoot: '~/projects'   # /newworkspace <名称> 的默认父目录
@@ -75,7 +75,7 @@ node scripts/check-gateway.mjs <AppID> <ClientSecret>
 - `markdown: true`（默认）会用 `msg_type: 2` 发送助手回复；平台拒绝 Markdown 时自动降级为纯文本。
 - `buttons: true`（默认）会给工作区/会话菜单挂载 QQ 指令按钮（按钮点击等于发送对应序号或命令）；需要 Markdown 通道，平台不支持时自动退回纯文本菜单。按钮使用指令按钮，不依赖 `INTERACTION_CREATE` 回调。条目按钮每行 2 个并带与菜单一致的序号，底部单独一行放“新建 / 返回 / 刷新”等操作。
 - `menus: true`（默认）会在连接成功后自动创建/更新单聊底部自定义菜单，以及单聊/群聊指令面板；已存在且内容一致时跳过创建，平台不支持时只记录警告，不影响正常聊天。
-- `bottomMenu` 控制单聊底部自定义菜单（菜单 / 模型 / 退出会话）；`commandPanel` 控制指令面板（它也是输入 `/` 时快捷指令和群聊面板的数据源，包含菜单/会话/新建/新建工作区/状态/帮助/退出）。工作区菜单的键盘不再放“新建工作区”，统一走面板快捷指令或 `/newworkspace`；模型切换放在单聊底部菜单（`/model`），面板不再重复。
+- `bottomMenu` 控制单聊底部自定义菜单，放最常用的「会话 / 工作区 / 模型」；`commandPanel` 控制指令面板（它也是输入 `/` 时快捷指令和群聊面板的数据源），C2C 与群聊都包含全部命令：工作区/会话/新建/新建工作区/状态/模型/帮助/退出。工作区菜单的键盘不再放“新建工作区”，统一走面板快捷指令或 `/newworkspace`；退出会话也在面板里，或直接 `/end`。
 - `workspaceCreate` 控制私聊里的 `/newworkspace`：不带参数时打开**目录浏览器**；只写名称时在 `workspaceRoot` 下创建；写绝对路径时必须位于 `workspaceRoot` 之内（含符号链接逃逸检查），否则拒绝。目录不存在时会递归创建，然后在 DSH 中注册并进入该工作区；群聊中被拒绝。`workspaceRoot` 支持 `~/...`，留空时默认 `~/projects`。
 - `instanceLock: true`（默认）会按 AppID 在 `lockDir`（默认 `~/.dsh/qq-bridge-locks`）下加本机锁，同一台机器重复启动同一个机器人会拒绝连接，死进程的锁会自动清理。它**不跨机器协调**；跨环境请为每个环境使用不同的机器人，或把 `lockDir` 指向共享文件系统（共享盘/同步盘不作为强保证）。
 - `historyMessages`（默认 6）会在选中现有会话时读取最近几条 user/assistant 消息并一起发到 QQ；只保留每轮最后一条助手回复，过滤插件命令和 `<system-reminder>` 等内部提示；`historyChars` 控制每条截断长度；历史消息沿用 `markdown` 设置渲染；`historyInGroup` 默认 `false`，群聊不展示历史，避免把私聊上下文发到群里。
@@ -92,8 +92,9 @@ node scripts/check-gateway.mjs <AppID> <ClientSecret>
 
 | 命令 | 作用 |
 | --- | --- |
-| `/menu`（或发送任意文字） | 列出工作区 |
+| `/workspace`（别名 `/menu`、`/ws`） | 列出/切换工作区 |
 | `/list` | 列出当前工作区的会话 |
+| `/sessions` | 列出所有工作区的会话，选中后自动切换工作区 |
 | `/new` | 在当前工作区新建会话 |
 | `/newworkspace` | 打开目录浏览器（仅私聊）：序号进入子目录，`u` 上一级，`s` 选择当前目录，`n` 新建子目录，`x` 取消 |
 | `/newworkspace <名称>` | 在 `workspaceRoot` 下新建并进入工作区（目录不存在时自动创建，仅私聊） |
@@ -107,7 +108,7 @@ node scripts/check-gateway.mjs <AppID> <ClientSecret>
 | `/help` | 命令帮助 |
 | `/y`、`/n` | 允许一次 / 拒绝待审批的工具调用 |
 
-菜单状态下直接回复序号即可：工作区菜单回复序号进入工作区；会话菜单回复序号进入会话，`0` 新建会话，`b` 返回工作区列表。
+菜单状态下直接回复序号即可：工作区菜单回复序号进入工作区；底部菜单/面板的「会话」会列出所有工作区中未归档的普通会话（归档/子智能体会话不显示），选中后自动切换工作区；`/list` 仍只列当前工作区；工作区命令主推 `/workspace`，`/menu`、`/ws` 保留兼容，`0` 新建会话，`b` 返回工作区列表。
 
 ## 工作原理与数据流
 
