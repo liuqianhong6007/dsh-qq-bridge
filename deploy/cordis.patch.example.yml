@@ -25,4 +25,7 @@
     instanceLock: true
     lockDir: ''
     instanceId: ''
+    historyMessages: 6
+    historyChars: 300
+    historyInGroup: false
     verboseTools: false

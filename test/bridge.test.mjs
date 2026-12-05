@@ -56,6 +56,7 @@ function createHarness(overrides = {}) {
         prompts.push(request)
         return { accepted: true }
       },
+      events: async () => ({ records: [] }),
       state: async () => ({ running: false, pendingInput: [] }),
       cancel: () => ({ accepted: true }),
     },
@@ -176,6 +177,31 @@ test('markdown send failure falls back to plain text', async () => {
   await chat.sendChain
   assert.match(sent.at(-1).text, /降级回复/)
   assert.equal(sent.at(-1).markdown, false)
+})
+
+test('selecting an existing session includes the latest messages', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent, ctx } = harness
+  ctx.sessionController.events = async () => ({
+    records: [
+      {
+        type: 'event',
+        event: { type: 'user/message', data: { content: [{ type: 'text', text: '之前的问题' }] } },
+      },
+      {
+        type: 'event',
+        event: {
+          type: 'assistant/message',
+          data: { message: { content: [{ type: 'text', text: '之前的回答' }] } },
+        },
+      },
+    ],
+  })
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '1')
+  assert.match(sent.at(-1).text, /👤 你：之前的问题/)
+  assert.match(sent.at(-1).text, /🤖 DSH：之前的回答/)
 })
 
 test('new session reuses the selected workspace', async () => {

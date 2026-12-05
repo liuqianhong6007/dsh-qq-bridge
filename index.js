@@ -144,6 +144,9 @@ function normalizeConfig(raw) {
       return nodePath.isAbsolute(root) ? root : nodePath.join(homedir(), 'projects')
     })(),
     statusLine: source.statusLine !== false,
+    historyMessages: clampInt(source.historyMessages, 0, 20, 6),
+    historyChars: clampInt(source.historyChars, 50, 1000, 300),
+    historyInGroup: source.historyInGroup === true,
     verboseTools: source.verboseTools === true,
   }
 }
@@ -755,6 +758,39 @@ class QQBridge {
     ])
   }
 
+  async recentHistoryLines(chat, sessionId) {
+    if (this.options.historyMessages <= 0) return []
+    if (chat.scope.kind === 'group' && !this.options.historyInGroup) return []
+    if (typeof this.ctx.sessionController.events !== 'function') return []
+    let page
+    try {
+      page = await this.ctx.sessionController.events({
+        address: { kind: 'session', sessionId },
+        maxMessages: Math.max(12, this.options.historyMessages * 3),
+      }, AbortSignal.timeout(15_000))
+    } catch (error) {
+      this.log('warn', `read recent history failed: ${errorMessage(error)}`)
+      return []
+    }
+    const records = Array.isArray(page?.records) ? page.records : []
+    const messages = []
+    for (const record of records) {
+      const event = record?.type === 'event' ? record.event : record
+      if (event === undefined || typeof event !== 'object') continue
+      if (event.type === 'user/message') {
+        const text = extractText(event.data?.content ?? event.data?.message?.content).trim()
+        if (text.length > 0) messages.push({ role: 'user', text })
+      } else if (event.type === 'assistant/message') {
+        const text = extractText(event.data?.message?.content ?? event.data?.content).trim()
+        if (text.length > 0) messages.push({ role: 'assistant', text })
+      }
+    }
+    return messages.slice(-this.options.historyMessages).map((message) => {
+      const prefix = message.role === 'user' ? '👤 你：' : '🤖 DSH：'
+      return `${prefix}${truncate(message.text, this.options.historyChars)}`
+    })
+  }
+
   async selectSession(chat, index) {
     const sessionId = chat.menu.sessionIds[index]
     if (sessionId === undefined) {
@@ -771,10 +807,13 @@ class QQBridge {
     }
     this.bindSession(chat, sessionId, title)
     chat.menu = { mode: 'idle', workspaceIds: [], sessionIds: [] }
-    await this.send(
-      chat,
-      `已进入会话「${truncate(title, 40)}」。\n直接发送文字即可对话；/status 查看状态，/menu 切换，/end 退出。`,
-    )
+    const history = await this.recentHistoryLines(chat, sessionId)
+    const lines = [`已进入会话「${truncate(title, 40)}」。`]
+    if (history.length > 0) {
+      lines.push('', '📜 最近消息：', ...history)
+    }
+    lines.push('', '直接发送文字即可对话；/status 查看状态，/menu 切换，/end 退出。')
+    await this.send(chat, lines.join('\n'))
   }
 
   async createSession(chat) {

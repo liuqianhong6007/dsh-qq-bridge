@@ -56,6 +56,9 @@ node scripts/check-gateway.mjs <AppID> <ClientSecret>
     instanceLock: true            # 同机单实例锁（按 AppID 加锁）
     lockDir: ''                   # 锁目录，留空为 ~/.dsh/qq-bridge-locks
     instanceId: ''                # 实例标识，留空为 host:pid
+    historyMessages: 6            # 选中会话时展示最近几条消息
+    historyChars: 300             # 每条历史消息最多展示字符数
+    historyInGroup: false         # 群聊默认不展示历史，避免泄露上下文
     statusLine: true              # 仅助手回复开头显示当前工作区/会话
     verboseTools: false
 ```
@@ -74,6 +77,7 @@ node scripts/check-gateway.mjs <AppID> <ClientSecret>
 - `bottomMenu` 控制单聊底部自定义菜单（菜单 / 退出会话）；`commandPanel` 控制指令面板（它也是输入 `/` 时快捷指令和群聊面板的数据源，包含菜单/会话/新建/新建工作区/状态/帮助/退出）。工作区菜单的键盘不再放“新建工作区”，统一走面板快捷指令或 `/newworkspace`。
 - `workspaceCreate` 控制私聊里的 `/newworkspace`：不带参数时打开**目录浏览器**；只写名称时在 `workspaceRoot` 下创建；写绝对路径时必须位于 `workspaceRoot` 之内（含符号链接逃逸检查），否则拒绝。目录不存在时会递归创建，然后在 DSH 中注册并进入该工作区；群聊中被拒绝。`workspaceRoot` 支持 `~/...`，留空时默认 `~/projects`。
 - `instanceLock: true`（默认）会按 AppID 在 `lockDir`（默认 `~/.dsh/qq-bridge-locks`）下加本机锁，同一台机器重复启动同一个机器人会拒绝连接，死进程的锁会自动清理。它**不跨机器协调**；跨环境请为每个环境使用不同的机器人，或把 `lockDir` 指向共享文件系统（共享盘/同步盘不作为强保证）。
+- `historyMessages`（默认 6）会在选中现有会话时读取最近几条 user/assistant 消息并一起发到 QQ；`historyChars` 控制每条截断长度；`historyInGroup` 默认 `false`，群聊不展示历史，避免把私聊上下文发到群里。
 - `statusLine: true`（默认）只会让**助手回复**以 `📍 当前会话：工作区 / 会话` 开头；未绑定时显示 `📍 当前未绑定会话`，会话标题更新后自动跟随。菜单、确认和审批提示不带这一行。设为 `false` 可关闭。
 
 ## 新环境部署
