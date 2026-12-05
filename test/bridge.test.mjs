@@ -179,6 +179,59 @@ test('markdown send failure falls back to plain text', async () => {
   assert.equal(sent.at(-1).markdown, false)
 })
 
+test('history keeps final replies and strips internal prompts', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent, ctx } = harness
+  ctx.sessionController.events = async () => ({
+    records: [
+      {
+        type: 'event',
+        event: {
+          type: 'user/message',
+          data: { content: [{ type: 'text', text: '<system-reminder>内部</system-reminder>真正的问题' }] },
+        },
+      },
+      {
+        type: 'event',
+        event: {
+          type: 'assistant/message',
+          data: { turn: 1, message: { content: [{ type: 'text', text: '我先看看' }] } },
+        },
+      },
+      {
+        type: 'event',
+        event: {
+          type: 'assistant/message',
+          data: { turn: 1, message: { content: [{ type: 'text', text: '最终回答' }] } },
+        },
+      },
+      { type: 'event', event: { type: 'user/message', data: { content: [{ type: 'text', text: '/menu' }] } } },
+      {
+        type: 'event',
+        event: { type: 'user/message', data: { content: [{ type: 'text', text: '第二个问题' }] } },
+      },
+      {
+        type: 'event',
+        event: {
+          type: 'assistant/message',
+          data: { turn: 2, message: { content: [{ type: 'text', text: '第二回答' }] } },
+        },
+      },
+    ],
+  })
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '1')
+  const text = sent.at(-1).text
+  assert.match(text, /真正的问题/)
+  assert.match(text, /最终回答/)
+  assert.match(text, /第二个问题/)
+  assert.match(text, /第二回答/)
+  assert.doesNotMatch(text, /我先看看/)
+  assert.doesNotMatch(text, /system-reminder/)
+  assert.doesNotMatch(text, /👤 你：\/menu/)
+})
+
 test('selecting an existing session includes the latest messages', async () => {
   const harness = createHarness()
   const { bridge, chat, sent, ctx } = harness

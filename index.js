@@ -99,6 +99,29 @@ async function nearestExistingPath(target) {
   }
 }
 
+const INTERNAL_HISTORY_BLOCKS = /<(system-reminder|available_skills|environment_context|runtime-context|time-context)>[\s\S]*?<\/\1>/gi
+
+const BRIDGE_COMMANDS = new Set([
+  'menu', 'start', 'w', 'ws', 'list', 'sessions', 'new', 'use', 'resume',
+  'status', 'stop', 'end', 'help', 'whoami', 'newworkspace', 'addworkspace',
+  'y', 'yes', 'n', 'no',
+  '菜单', '开始', '工作区', '工作区列表', '会话', '会话列表', '列表',
+  '新建', '新会话', '新建会话', '状态', '停止', '结束', '退出', '帮助',
+  '我是谁', '新建工作区', '添加工作区', '同意', '允许', '拒绝', '不同意',
+])
+
+function cleanHistoryUserText(value) {
+  return String(value ?? '')
+    .replace(INTERNAL_HISTORY_BLOCKS, '')
+    .trim()
+}
+
+function isBridgeCommand(value) {
+  const first = String(value ?? '').trim().split(/\s+/)[0]?.toLowerCase()
+  if (first === undefined || first.length === 0) return false
+  return BRIDGE_COMMANDS.has(first) || BRIDGE_COMMANDS.has(first.replace(/^[／/]/, ''))
+}
+
 function stringList(value) {
   if (!Array.isArray(value)) return []
   return value.map((item) => asString(String(item ?? ''))).filter((item) => item.length > 0)
@@ -766,25 +789,37 @@ class QQBridge {
     try {
       page = await this.ctx.sessionController.events({
         address: { kind: 'session', sessionId },
-        maxMessages: Math.max(12, this.options.historyMessages * 3),
+        maxMessages: Math.max(24, this.options.historyMessages * 4),
       }, AbortSignal.timeout(15_000))
     } catch (error) {
       this.log('warn', `read recent history failed: ${errorMessage(error)}`)
       return []
     }
     const records = Array.isArray(page?.records) ? page.records : []
+    const events = records.map((record) => (record?.type === 'event' ? record.event : record))
+    const lastAssistantIndex = new Map()
+    events.forEach((event, index) => {
+      if (event?.type !== 'assistant/message') return
+      const text = extractText(event.data?.message?.content ?? event.data?.content).trim()
+      if (text.length === 0) return
+      const turn = Number.isInteger(event.data?.turn) ? event.data.turn : `i${index}`
+      lastAssistantIndex.set(turn, index)
+    })
     const messages = []
-    for (const record of records) {
-      const event = record?.type === 'event' ? record.event : record
-      if (event === undefined || typeof event !== 'object') continue
-      if (event.type === 'user/message') {
-        const text = extractText(event.data?.content ?? event.data?.message?.content).trim()
-        if (text.length > 0) messages.push({ role: 'user', text })
-      } else if (event.type === 'assistant/message') {
-        const text = extractText(event.data?.message?.content ?? event.data?.content).trim()
-        if (text.length > 0) messages.push({ role: 'assistant', text })
+    events.forEach((event, index) => {
+      if (event?.type === 'user/message') {
+        const text = cleanHistoryUserText(extractText(event.data?.content ?? event.data?.message?.content))
+        if (text.length === 0 || isBridgeCommand(text)) return
+        messages.push({ role: 'user', text })
+        return
       }
-    }
+      if (event?.type !== 'assistant/message') return
+      const text = extractText(event.data?.message?.content ?? event.data?.content).trim()
+      if (text.length === 0) return
+      const turn = Number.isInteger(event.data?.turn) ? event.data.turn : `i${index}`
+      if (lastAssistantIndex.get(turn) !== index) return
+      messages.push({ role: 'assistant', text })
+    })
     return messages.slice(-this.options.historyMessages).map((message) => {
       const prefix = message.role === 'user' ? '👤 你：' : '🤖 DSH：'
       return `${prefix}${truncate(message.text, this.options.historyChars)}`
