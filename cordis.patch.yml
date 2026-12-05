@@ -9,7 +9,7 @@
         allowedGroupOpenids: []
         agentPreset: ''
         maxMenuItems: 8
-        maxReplyChars: 1200
+        maxReplyChars: 2000
         approvalTimeoutMs: 600000
         autoApprove: false
         allowActiveMessages: true
@@ -23,9 +23,9 @@
         instanceLock: true
         lockDir: ''
         instanceId: ''
-        historyMessages: 6
-        historyChars: 300
+        historyMessages: 4
         historyInGroup: false
+        historyHideLatestUser: true
         statusLine: true
         modelInStatus: true
         verboseTools: false

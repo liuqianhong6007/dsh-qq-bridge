@@ -196,6 +196,109 @@ test('markdown send failure falls back to plain text', async () => {
   assert.equal(sent.at(-1).markdown, false)
 })
 
+test('runtime context lines are stripped from history', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent, ctx } = harness
+  ctx.sessionController.events = async () => ({
+    records: [
+      {
+        type: 'event',
+        event: {
+          type: 'user/message',
+          data: {
+            content: [{
+              type: 'text',
+              text: [
+                'Time sampled while preparing turn 6, step 1: 2026-12-06T01:29:05+08:00[Asia/Shanghai]',
+                'Browser time zone for this request: Asia/Shanghai. Interpret otherwise-unqualified dates and times in this zone.',
+                'Elapsed since the preceding model-visible message: 66d 23h 44m 58s.',
+                '',
+                '真正的问题',
+              ].join('\n'),
+            }],
+          },
+        },
+      },
+      {
+        type: 'event',
+        event: {
+          type: 'assistant/message',
+          data: { turn: 1, message: { content: [{ type: 'text', text: '真正的问题的回答' }] } },
+        },
+      },
+    ],
+  })
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '1')
+  const text = sent.at(-1).text
+  assert.match(text, /真正的问题/)
+  assert.match(text, /真正的问题的回答/)
+  assert.doesNotMatch(text, /Time sampled while preparing/)
+  assert.doesNotMatch(text, /Browser time zone for this request/)
+  assert.doesNotMatch(text, /Elapsed since the preceding model-visible message/)
+})
+
+test('history returns only the latest four entries without the opening', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent, ctx } = harness
+  const user = (text) => ({ type: 'event', event: { type: 'user/message', data: { content: [{ type: 'text', text }] } } })
+  const assistant = (turn, text) => ({
+    type: 'event',
+    event: { type: 'assistant/message', data: { turn, message: { content: [{ type: 'text', text }] } } },
+  })
+  ctx.sessionController.events = async () => ({
+    records: [
+      user('最早的问题'), assistant(1, '最早回答'),
+      user('第二个问题'), assistant(2, '第二回答'),
+      user('第三个问题'), assistant(3, '第三回答'),
+    ],
+  })
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '1')
+  const text = sent.at(-1).text
+  assert.doesNotMatch(text, /会话开头/)
+  assert.doesNotMatch(text, /最早的问题/)
+  assert.doesNotMatch(text, /第三个问题/)
+  assert.match(text, /最早回答/)
+  assert.match(text, /第二个问题/)
+  assert.match(text, /第二回答/)
+  assert.match(text, /第三回答/)
+})
+
+test('the latest unanswered user message is omitted from history', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent, ctx } = harness
+  ctx.sessionController.events = async () => ({
+    records: [
+      {
+        type: 'event',
+        event: { type: 'user/message', seq: 0, data: { content: [{ type: 'text', text: '已经回答的问题' }] } },
+      },
+      {
+        type: 'event',
+        event: {
+          type: 'assistant/message',
+          seq: 1,
+          data: { turn: 1, message: { content: [{ type: 'text', text: '已经回答' }] } },
+        },
+      },
+      {
+        type: 'event',
+        event: { type: 'user/message', seq: 2, data: { content: [{ type: 'text', text: '刚发出还没回答的问题' }] } },
+      },
+    ],
+  })
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '1')
+  const text = sent.at(-1).text
+  assert.match(text, /已经回答的问题/)
+  assert.match(text, /已经回答/)
+  assert.doesNotMatch(text, /刚发出还没回答的问题/)
+})
+
 test('history keeps final replies and strips internal prompts', async () => {
   const harness = createHarness()
   const { bridge, chat, sent, ctx } = harness
@@ -242,7 +345,7 @@ test('history keeps final replies and strips internal prompts', async () => {
   const text = sent.at(-1).text
   assert.match(text, /真正的问题/)
   assert.match(text, /最终回答/)
-  assert.match(text, /第二个问题/)
+  assert.doesNotMatch(text, /第二个问题/)
   assert.match(text, /第二回答/)
   assert.doesNotMatch(text, /我先看看/)
   assert.doesNotMatch(text, /system-reminder/)
@@ -443,6 +546,8 @@ test('approval for an unrelated session is passed to the next answerer', async (
 test('normalizeConfig falls back to defaults and environment secret', () => {
   process.env.QQ_BRIDGE_TEST_SECRET = 'from-env'
   const options = normalizeConfig({ appId: 'a', clientSecretEnv: 'QQ_BRIDGE_TEST_SECRET' })
+  assert.equal(options.historyHideLatestUser, true)
+  assert.equal(options.maxReplyChars, 2000)
   assert.equal(options.clientSecret, 'from-env')
   assert.equal(options.maxMenuItems, 8)
   assert.equal(options.environment, 'production')

@@ -10,7 +10,7 @@
     allowedGroupOpenids: []         # 群聊先留空，拿到 group_openid 后填入
     agentPreset: ''
     maxMenuItems: 8
-    maxReplyChars: 1200
+    maxReplyChars: 2000
     approvalTimeoutMs: 600000
     autoApprove: false
     allowActiveMessages: true
@@ -26,7 +26,7 @@
     instanceLock: true
     lockDir: ''
     instanceId: ''
-    historyMessages: 6
-    historyChars: 300
+    historyMessages: 4
     historyInGroup: false
+    historyHideLatestUser: true
     verboseTools: false

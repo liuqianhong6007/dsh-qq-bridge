@@ -26,7 +26,7 @@ export const inject = ['sessionController', 'workspaceRegistry']
 const PASSIVE_REPLY_LIMIT = 5
 const GROUP_PASSIVE_WINDOW_MS = 5 * 60 * 1000
 const C2C_PASSIVE_WINDOW_MS = 60 * 60 * 1000
-const MAX_SEND_PARTS = 4
+const MAX_SEND_PARTS = 5
 
 const HELP_TEXT = [
   'DSH QQ 桥使用说明',
@@ -115,9 +115,26 @@ const BRIDGE_COMMANDS = new Set([
   '我是谁', '新建工作区', '添加工作区', '模型', '切换模型', '同意', '允许', '拒绝', '不同意',
 ])
 
+const INTERNAL_HISTORY_LINE_PREFIXES = [
+  'Time sampled while preparing',
+  'Browser time zone for this request:',
+  'Elapsed since the preceding model-visible message:',
+  'Current DSH file policy:',
+  'Approval prompts are enabled',
+  'Current working directory:',
+  'Current DeepSeek Harness implementation checkout:',
+  'You are interacting with the user through',
+]
+
 function cleanHistoryUserText(value) {
   return String(value ?? '')
     .replace(INTERNAL_HISTORY_BLOCKS, '')
+    .split('\n')
+    .filter((line) => {
+      const text = line.trim()
+      return !INTERNAL_HISTORY_LINE_PREFIXES.some((prefix) => text.startsWith(prefix))
+    })
+    .join('\n')
     .trim()
 }
 
@@ -159,7 +176,7 @@ function normalizeConfig(raw) {
     allowedGroupOpenids: stringList(source.allowedGroupOpenids),
     agentPreset: asString(source.agentPreset),
     maxMenuItems: clampInt(source.maxMenuItems, 3, 20, 8),
-    maxReplyChars: clampInt(source.maxReplyChars, 200, 2000, 1200),
+    maxReplyChars: clampInt(source.maxReplyChars, 200, 2000, 2000),
     approvalTimeoutMs: clampInt(source.approvalTimeoutMs, 30000, 1800000, 600000),
     autoApprove: source.autoApprove === true,
     allowActiveMessages: source.allowActiveMessages !== false,
@@ -178,9 +195,9 @@ function normalizeConfig(raw) {
     })(),
     statusLine: source.statusLine !== false,
     modelInStatus: source.modelInStatus !== false,
-    historyMessages: clampInt(source.historyMessages, 0, 20, 6),
-    historyChars: clampInt(source.historyChars, 50, 1000, 300),
+    historyMessages: clampInt(source.historyMessages, 0, 20, 4),
     historyInGroup: source.historyInGroup === true,
+    historyHideLatestUser: source.historyHideLatestUser !== false,
     verboseTools: source.verboseTools === true,
   }
 }
@@ -1006,7 +1023,7 @@ class QQBridge {
   }
 
   async recentHistoryLines(chat, sessionId) {
-    const empty = { entries: [], model: undefined }
+    const empty = { entries: [], model: undefined, hasMore: false, oldestSeq: undefined }
     if (this.options.historyMessages <= 0) return empty
     if (chat.scope.kind === 'group' && !this.options.historyInGroup) return empty
     if (typeof this.ctx.sessionController.events !== 'function') return empty
@@ -1021,6 +1038,8 @@ class QQBridge {
       return empty
     }
     const records = Array.isArray(page?.records) ? page.records : []
+    const firstRecord = records[0]?.type === 'event' ? records[0].event : records[0]
+    const oldestSeq = Number.isInteger(firstRecord?.seq) ? firstRecord.seq : undefined
     const events = records.map((record) => (record?.type === 'event' ? record.event : record))
     let model
     for (const event of events) {
@@ -1037,16 +1056,19 @@ class QQBridge {
       }
     }
     const lastAssistantIndex = new Map()
+    let lastAssistantEventIndex = -1
     events.forEach((event, index) => {
       if (event?.type !== 'assistant/message') return
       const text = extractText(event.data?.message?.content ?? event.data?.content).trim()
       if (text.length === 0) return
+      lastAssistantEventIndex = index
       const turn = Number.isInteger(event.data?.turn) ? event.data.turn : `i${index}`
       lastAssistantIndex.set(turn, index)
     })
     const messages = []
     events.forEach((event, index) => {
       if (event?.type === 'user/message') {
+        if (index > lastAssistantEventIndex) return
         const text = cleanHistoryUserText(extractText(event.data?.content ?? event.data?.message?.content))
         if (text.length === 0 || isBridgeCommand(text)) return
         messages.push({ role: 'user', text })
@@ -1059,19 +1081,27 @@ class QQBridge {
       if (lastAssistantIndex.get(turn) !== index) return
       messages.push({ role: 'assistant', text })
     })
+    if (this.options.historyHideLatestUser) {
+      const userIndexes = messages
+        .map((message, index) => (message.role === 'user' ? index : -1))
+        .filter((index) => index >= 0)
+      if (userIndexes.length > 1) messages.splice(userIndexes[userIndexes.length - 1], 1)
+    }
     return {
       entries: messages.slice(-this.options.historyMessages).map((message) => ({
         role: message.role,
-        text: truncate(message.text, this.options.historyChars),
+        text: message.text,
       })),
       model,
+      hasMore: Boolean(page?.hasMore),
+      oldestSeq,
     }
   }
 
   async selectSession(chat, index) {
     const sessionId = chat.menu.sessionIds[index]
     if (sessionId === undefined) {
-      await this.send(chat, '该序号无效，请回复 /list（列表）重新查看。')
+      await this.send(chat, '该序号无效，请回复 /list 重新查看。')
       return
     }
     let title = `会话 ${String(sessionId).slice(-6)}`
@@ -1084,12 +1114,12 @@ class QQBridge {
     }
     this.bindSession(chat, sessionId, title)
     chat.menu = { mode: 'idle', workspaceIds: [], sessionIds: [] }
-    const history = await this.recentHistoryLines(chat, sessionId)
-    if (history.model !== undefined) chat.model = history.model
+    const recent = await this.recentHistoryLines(chat, sessionId)
+    if (recent.model !== undefined) chat.model = recent.model
     const lines = [`已进入会话「${truncate(title, 40)}」。`]
-    if (history.entries.length > 0) {
+    if (recent.entries.length > 0) {
       lines.push('', '📜 最近消息：')
-      for (const entry of history.entries) {
+      for (const entry of recent.entries) {
         lines.push('', entry.role === 'user' ? '👤 你' : '🤖 DSH', '', entry.text)
       }
     }

@@ -37,6 +37,7 @@ test('extractText reads only text blocks', () => {
 test('truncate counts code points', () => {
   assert.equal(truncate('abcdef', 3), 'abc…')
   assert.equal(truncate('abc', 3), 'abc')
+  assert.equal(truncate('不截断的完整内容', 0), '不截断的完整内容')
 })
 
 test('turnEndNotice covers the important reasons', () => {

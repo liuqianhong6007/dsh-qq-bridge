@@ -42,7 +42,7 @@ node scripts/check-gateway.mjs <AppID> <ClientSecret>
     allowedGroupOpenids: []
     agentPreset: ''                # 可选，如 standard / ptc
     maxMenuItems: 8
-    maxReplyChars: 1200
+    maxReplyChars: 2000
     approvalTimeoutMs: 600000
     autoApprove: false
     allowActiveMessages: true
@@ -56,9 +56,9 @@ node scripts/check-gateway.mjs <AppID> <ClientSecret>
     instanceLock: true            # 同机单实例锁（按 AppID 加锁）
     lockDir: ''                   # 锁目录，留空为 ~/.dsh/qq-bridge-locks
     instanceId: ''                # 实例标识，留空为 host:pid
-    historyMessages: 6            # 选中会话时展示最近几条消息
-    historyChars: 300             # 每条历史消息最多展示字符数
+    historyMessages: 4            # 选中会话时只展示最近 4 条消息
     historyInGroup: false         # 群聊默认不展示历史，避免泄露上下文
+    historyHideLatestUser: true   # 最近消息里隐藏最新一条用户提问
     statusLine: true              # 仅助手回复开头显示当前工作区/会话
     modelInStatus: true           # 状态行附带当前模型
     verboseTools: false
@@ -78,7 +78,7 @@ node scripts/check-gateway.mjs <AppID> <ClientSecret>
 - `bottomMenu` 控制单聊底部自定义菜单，放最常用的「会话 / 工作区 / 模型」；`commandPanel` 控制指令面板（它也是输入 `/` 时快捷指令和群聊面板的数据源），C2C 与群聊都包含全部命令：工作区/会话/新建/新建工作区/状态/模型/帮助/退出。工作区菜单的键盘不再放“新建工作区”，统一走面板快捷指令或 `/newworkspace`；退出会话也在面板里，或直接 `/end`。
 - `workspaceCreate` 控制私聊里的 `/newworkspace`：不带参数时打开**目录浏览器**；只写名称时在 `workspaceRoot` 下创建；写绝对路径时必须位于 `workspaceRoot` 之内（含符号链接逃逸检查），否则拒绝。目录不存在时会递归创建，然后在 DSH 中注册并进入该工作区；群聊中被拒绝。`workspaceRoot` 支持 `~/...`，留空时默认 `~/projects`。
 - `instanceLock: true`（默认）会按 AppID 在 `lockDir`（默认 `~/.dsh/qq-bridge-locks`）下加本机锁，同一台机器重复启动同一个机器人会拒绝连接，死进程的锁会自动清理。它**不跨机器协调**；跨环境请为每个环境使用不同的机器人，或把 `lockDir` 指向共享文件系统（共享盘/同步盘不作为强保证）。
-- `historyMessages`（默认 6）会在选中现有会话时读取最近几条 user/assistant 消息并一起发到 QQ；只保留每轮最后一条助手回复，过滤插件命令和 `<system-reminder>` 等内部提示；`historyChars` 控制每条截断长度；历史消息沿用 `markdown` 设置渲染；`historyInGroup` 默认 `false`，群聊不展示历史，避免把私聊上下文发到群里。
+- `historyMessages`（默认 4）会在选中现有会话时只读取最近 4 条 user/assistant 消息；不返回会话开头；只保留每轮最后一条助手回复；最新一条还没有助手回复的用户消息不会回放；过滤插件命令、`<system-reminder>` 和 `Time sampled...` 等运行时上下文行；历史消息不截断，沿用 `markdown` 设置渲染；`historyInGroup` 默认 `false`，群聊不展示历史，避免把私聊上下文发到群里。
 - `statusLine: true`（默认）只会让**助手回复**以 `📍 当前会话：工作区 / 会话` 开头；`modelInStatus: true` 会在后面追加 `· 模型：...`。未绑定时显示 `📍 当前未绑定会话`，会话标题/模型更新后自动跟随。菜单、确认和审批提示不带这一行。两者都可关闭。
 
 ## 新环境部署
