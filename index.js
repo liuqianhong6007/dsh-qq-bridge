@@ -1334,8 +1334,10 @@ class QQBridge {
       return 'allowed-once'
     }
 
-    return new Promise((resolve) => {
-      const approval = {
+    const downstream = typeof next === 'function' ? next() : undefined
+    let approval
+    const result = new Promise((resolve) => {
+      approval = {
         resolve,
         settled: false,
         timer: undefined,
@@ -1385,6 +1387,24 @@ class QQBridge {
       }
       void this.send(chat, lines.join('\n'), options)
     })
+
+    if (downstream === undefined) return result
+    downstream.then((outcome) => {
+      if (outcome === 'unavailable') return
+      approval.settle(outcome)
+      const notice = outcome === 'allowed-once'
+        ? '✅ 授权已在 DSH 中允许。'
+        : outcome === 'rejected'
+          ? '❌ 授权已在 DSH 中拒绝。'
+          : '授权已在 DSH 中关闭。'
+      void this.send(chat, notice)
+    }).catch(() => {})
+    return Promise.race([
+      result,
+      downstream.then((outcome) => (
+        outcome === 'unavailable' ? new Promise(() => {}) : outcome
+      )).catch(() => new Promise(() => {})),
+    ])
   }
 
   async answerApproval(chat, allow) {

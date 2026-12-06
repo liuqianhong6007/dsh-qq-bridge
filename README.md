@@ -5,7 +5,7 @@
 - 在 QQ 私聊或群里 `@机器人`，用编号菜单选择工作区；
 - 再选择该工作区下的现有会话，或新建会话；
 - 之后在 QQ 里发的文字会进入该 DSH 会话，助手的回复会转发回 QQ；
-- 工具授权提示可以回复 `/y`（允许一次）或 `/n`（拒绝）。
+- 工具授权提示会同时出现在 QQ 和 DSH GUI；任一侧处理都会同步关闭另一侧。QQ 里回复 `/y`（允许一次）或 `/n`（拒绝）。
 
 插件只使用 Host 的 `sessionController` 和 `workspaceRegistry` 服务，不修改 DSH 的会话日志格式。
 
@@ -117,7 +117,7 @@ node scripts/check-gateway.mjs <AppID> <ClientSecret>
 - 插件从 `https://bots.qq.com/app/getAppAccessToken` 获取 AccessToken（约 2 小时有效，提前刷新）。
 - 连接 `wss://api.bot.qq.com/websocket/`，订阅 `GROUP_AND_C2C_EVENT`（`1 << 25`），处理后自动心跳与断线 Resume。
 - 收到的 QQ 消息通过 `sessionController.prompt` 进入所选 DSH 会话；助手在 `turn/end` 时的文本通过 QQ 消息接口回传。
-- 工具审批通过 `approval/request` 事件转发到 QQ，等待回复；超时按“不可用”处理（工具被拒绝）。
+- 工具审批通过 `approval/request` 事件同时转发到 QQ 和 DSH GUI，等待任一侧回复；超时按“不可用”处理（工具被拒绝）。
 - **数据会发送到腾讯 QQ 平台**：你在 QQ 中输入的内容会进入 DSH 会话，DSH 的助手回复会发回 QQ。请按自己的数据敏感度使用。
 
 ## 已知限制
@@ -126,6 +126,6 @@ node scripts/check-gateway.mjs <AppID> <ClientSecret>
 - 不支持图片、语音和文件：QQ 附件会被忽略，DSH 的图片输出不会转发。
 - 群聊中同一个群共用一个绑定会话；群内被允许的成员都能切换会话。
 - 只支持官方 QQ 机器人协议；个人 QQ 号通过 NapCat/OneBot 接入不适用。
-- 审批请求只转发到已通过 QQ 绑定的会话；QQ 监听器会优先于桌面端接走审批，因此绑定会话的授权提示出现在 QQ，桌面端不再弹出同一个请求。未绑定/桌面端创建的会话仍由桌面端回答。
+- 审批请求只转发到已通过 QQ 绑定的会话；插件会先补上 QQ 的 answerer，再调用 `next()` 把请求交给下游 DSH answerer，所以绑定会话的授权提示会在 QQ 和桌面端同时出现。任一侧先处理都会同步关闭另一侧；未绑定/桌面端创建的会话仍完全由桌面端回答。
 - 审批提示会附带「✅ 允许一次 / ❌ 拒绝」按钮；点按钮等于发送 `/y` 或 `/n`，手动输入仍然有效。
 - 本插件没有自己的图形设置页，配置以 profile 补丁中的 `qq-bridge` 行为准。

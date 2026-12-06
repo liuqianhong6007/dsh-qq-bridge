@@ -530,6 +530,32 @@ test('a bare y answers a pending approval', async () => {
   assert.equal(outcome, 'allowed-once')
 })
 
+test('approval is also offered to the downstream DSH answerer', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent } = harness
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '1')
+
+  let guiResolve
+  const gui = new Promise((resolve) => {
+    guiResolve = resolve
+  })
+  const pending = bridge.onApproval(
+    { agent: { id: 's1' }, toolName: 'bash', reason: '需要写文件' },
+    () => gui,
+  )
+  await chat.sendChain
+  assert.match(sent.at(-1).text, /bash/)
+  assert.equal(chat.approvals.length, 1)
+
+  guiResolve('rejected')
+  assert.equal(await pending, 'rejected')
+  await chat.sendChain
+  assert.equal(chat.approvals.length, 0)
+  assert.match(sent.at(-1).text, /已在 DSH 中拒绝/)
+})
+
 test('approval for an unrelated session is passed to the next answerer', async () => {
   const harness = createHarness()
   const { bridge, chat } = harness
