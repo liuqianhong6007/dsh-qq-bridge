@@ -979,26 +979,51 @@ class QQBridge {
       return
     }
     const shown = choices.slice(0, 20)
-    chat.allSessionChoices = shown
-    chat.menu = { mode: 'all-sessions', workspaceIds: [], sessionIds: [] }
-    const lines = ['所有工作区的会话：']
-    shown.forEach((entry, index) => {
-      const time = formatRelativeTime(entry.item.updatedAt)
-      lines.push(`${index + 1}. ${truncate(sessionLabel(entry.item), 40)} · ${truncate(entry.workspace.title, 20)}`
-        + `${entry.item.running === true ? ' ▶' : ''}${time ? ` · ${time}` : ''}`)
+    const groups = new Map()
+    for (const entry of shown) {
+      const id = String(entry.workspace.id)
+      if (!groups.has(id)) groups.set(id, { workspace: entry.workspace, sessions: [] })
+      groups.get(id).sessions.push(entry)
+    }
+    const grouped = [...groups.values()].sort((left, right) => (
+      (right.sessions[0]?.item.updatedAt ?? 0) - (left.sessions[0]?.item.updatedAt ?? 0)
+    ))
+    const ordered = []
+    const tree = []
+    grouped.forEach((group, groupIndex) => {
+      const lastGroup = groupIndex === grouped.length - 1
+      tree.push(`${lastGroup ? '└─ ' : '├─ '}${truncate(group.workspace.title, 30)}/（${group.sessions.length}）`)
+      const indent = lastGroup ? '   ' : '│  '
+      group.sessions.forEach((entry, sessionIndex) => {
+        const lastSession = sessionIndex === group.sessions.length - 1
+        const number = ordered.length + 1
+        ordered.push(entry)
+        const time = formatRelativeTime(entry.item.updatedAt)
+        tree.push(`${indent}${lastSession ? '└─ ' : '├─ '}[${number}] ${truncate(sessionLabel(entry.item), 40)}`
+          + `${entry.item.running === true ? ' ▶' : ''}${time ? ` · ${time}` : ''}`)
+      })
     })
+    const lines = [
+      `📂 所有工作区的会话（${ordered.length} 个，${grouped.length} 个工作区）：`,
+      '```text',
+      ...tree,
+      '```',
+    ]
+
+    chat.allSessionChoices = ordered
+    chat.menu = { mode: 'all-sessions', workspaceIds: [], sessionIds: [] }
     if (choices.length > shown.length) {
       lines.push(`（共 ${choices.length} 个，仅显示前 ${shown.length} 个）`)
     }
     lines.push('回复序号进入会话；b 返回工作区列表；x 取消。')
-    const items = shown.slice(0, 8).map((entry, index) => ({
-      label: `${sessionLabel(entry.item)}（${entry.workspace.title}）`,
+    const items = ordered.slice(0, 8).map((entry, index) => ({
+      label: String(index + 1),
       data: String(index + 1),
     }))
     await this.sendMenu(chat, lines.join('\n'), items, [
       { label: '返回', data: 'b' },
       { label: '取消', data: 'x' },
-    ])
+    ], { numbered: false })
   }
 
   async handleAllSessionsMenu(chat, text) {
