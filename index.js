@@ -20,7 +20,7 @@ import {
   chunkText,
   errorMessage,
   extractText,
-  formatTime,
+  formatRelativeTime,
   truncate,
   turnEndNotice,
 } from './lib/format.js'
@@ -983,7 +983,7 @@ class QQBridge {
     chat.menu = { mode: 'all-sessions', workspaceIds: [], sessionIds: [] }
     const lines = ['所有工作区的会话：']
     shown.forEach((entry, index) => {
-      const time = formatTime(entry.item.updatedAt)
+      const time = formatRelativeTime(entry.item.updatedAt)
       lines.push(`${index + 1}. ${truncate(sessionLabel(entry.item), 40)} · ${truncate(entry.workspace.title, 20)}`
         + `${entry.item.running === true ? ' ▶' : ''}${time ? ` · ${time}` : ''}`)
     })
@@ -1064,7 +1064,7 @@ class QQBridge {
     } else {
       shown.forEach((item, index) => {
         const running = item.running === true ? ' ▶' : ''
-        const time = formatTime(item.updatedAt)
+        const time = formatRelativeTime(item.updatedAt)
         lines.push(`${index + 1}. ${truncate(sessionLabel(item), 40)}${time ? ` · ${time}` : ''}${running}`)
       })
       if (sessions.length > shown.length) {

@@ -5,6 +5,7 @@ import {
   chunkText,
   errorMessage,
   extractText,
+  formatRelativeTime,
   formatTime,
   truncate,
   turnEndNotice,
@@ -54,6 +55,16 @@ test('errorMessage never throws on odd values', () => {
 
 test('formatTime produces a short local timestamp', () => {
   assert.match(formatTime(Date.parse('2026-12-04T21:30:00+08:00')), /^12-04 \d{2}:\d{2}$/)
+})
+
+test('formatRelativeTime uses Chinese relative units', () => {
+  const now = Date.parse('2026-12-07T12:00:00+08:00')
+  assert.equal(formatRelativeTime(now - 10_000, now), '刚刚')
+  assert.equal(formatRelativeTime(now - 5 * 60_000, now), '5分钟')
+  assert.equal(formatRelativeTime(now - 2 * 60 * 60_000, now), '2小时')
+  assert.equal(formatRelativeTime(now - 3 * 24 * 60 * 60_000, now), '3天')
+  assert.equal(formatRelativeTime(now - 35 * 24 * 60 * 60_000, now), '1个月')
+  assert.equal(formatRelativeTime(now - 400 * 24 * 60 * 60_000, now), '1年')
 })
 
 test('sendText builds the C2C passive reply', async () => {
