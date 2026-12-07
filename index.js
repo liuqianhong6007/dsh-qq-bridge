@@ -59,14 +59,15 @@ const QQ_MENU_ITEMS = [
 ]
 
 const QQ_PANEL_ITEMS = [
-  { type: 'command', name: '工作区', desc: '切换工作区 · /workspace' },
-  { type: 'command', name: '会话', desc: '所有工作区会话 · /sessions' },
-  { type: 'command', name: '新建', desc: '新建会话 · /new' },
-  { type: 'command', name: '新建工作区', desc: '创建目录 · /newworkspace' },
-  { type: 'command', name: '状态', desc: '会话状态 · /status' },
-  { type: 'command', name: '模型', desc: '切换模型 · /model' },
-  { type: 'command', name: '帮助', desc: '命令帮助 · /help' },
-  { type: 'command', name: '退出', desc: '解除绑定 · /end' },
+  { type: 'command', name: 'workspace', desc: '切换工作区' },
+  { type: 'command', name: 'sessions', desc: '所有工作区会话' },
+  { type: 'command', name: 'new', desc: '新建会话' },
+  { type: 'command', name: 'newworkspace', desc: '创建目录' },
+  { type: 'command', name: 'status', desc: '会话状态' },
+  { type: 'command', name: 'changes', desc: '查看文件变更' },
+  { type: 'command', name: 'model', desc: '切换模型' },
+  { type: 'command', name: 'help', desc: '命令帮助' },
+  { type: 'command', name: 'end', desc: '解除绑定' },
 ]
 
 function sameItems(left, right, keyOf) {
