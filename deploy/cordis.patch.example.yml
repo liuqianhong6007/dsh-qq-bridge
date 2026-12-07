@@ -21,6 +21,7 @@
     commandPanel: true
     statusLine: true
     modelInStatus: true
+    diffColors: true
     workspaceCreate: true
     workspaceRoot: '/absolute/path/to/workspaces'
     instanceLock: true

@@ -482,6 +482,120 @@ test('unauthorized users get their OpenID back and create no chat', async () => 
   assert.match(sent[0].text, /OpenID/)
 })
 
+test('changes command lists the current workspace status', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent, workspace } = harness
+  bridge.runGit = async (args, cwd) => {
+    assert.deepEqual(args, ['status', '--short', '--branch'])
+    assert.equal(cwd, workspace.path)
+    return '## main...origin/main\n M index.js\n?? new.js\n'
+  }
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '/changes')
+  const text = sent.at(-1).text
+  assert.match(text, /「misc」变更/)
+  assert.match(text, /## main\.\.\.origin\/main/)
+  assert.match(text, /index\.js/)
+  assert.match(text, /new\.js/)
+})
+
+test('changes menu shows the selected file diff', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent } = harness
+  bridge.runGit = async (args) => {
+    if (args[0] === 'status') return '## main\n M index.js\n M util.js\n'
+    assert.deepEqual(args, ['diff', '--unified=2', 'HEAD', '--', 'util.js'])
+    return 'diff --git a/util.js b/util.js\n-旧行\n+新增一行\n'
+  }
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '/changes')
+  const labels = sent.at(-1).options.keyboard.content.rows
+    .flatMap((row) => row.buttons)
+    .map((button) => button.render_data.label)
+  assert.deepEqual(labels.slice(0, 2), ['1', '2'])
+  const before = sent.length
+  await bridge.handleMessage(chat, '2')
+  const diff = sent.slice(before).find((message) => (
+    message.text.includes('util.js') && message.text.includes('+新增一行')
+  ))
+  assert.equal(diff !== undefined, true)
+  assert.match(diff.text, /\+新增一行/)
+  assert.match(diff.text, /```diff/)
+  assert.match(diff.text, /-旧行/)
+  assert.match(diff.text, /\+新增一行/)
+})
+
+test('long file diffs are paginated', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent } = harness
+  const longDiff = [
+    'diff --git a/index.js b/index.js',
+    ...Array.from({ length: 300 }, (_, index) => `+第 ${index + 1} 行`),
+  ].join('\n')
+  bridge.runGit = async (args) => (args[0] === 'status' ? '## main\n M index.js\n' : longDiff)
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '/changes')
+  await bridge.handleMessage(chat, '1')
+  assert.match(sent.at(-1).text, /1\/\d+/)
+  const firstButtons = sent.at(-1).options.keyboard.content.rows
+    .flatMap((row) => row.buttons)
+    .map((button) => button.render_data.label)
+  assert.equal(firstButtons.includes('下一页'), true)
+  await bridge.handleMessage(chat, 'n')
+  assert.match(sent.at(-1).text, /2\/\d+/)
+  const secondButtons = sent.at(-1).options.keyboard.content.rows
+    .flatMap((row) => row.buttons)
+    .map((button) => button.render_data.label)
+  assert.equal(secondButtons.includes('上一页'), true)
+  await bridge.handleMessage(chat, 'p')
+  assert.match(sent.at(-1).text, /1\/\d+/)
+})
+
+test('changes command reports a clean workspace', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent } = harness
+  bridge.runGit = async () => '## main\n'
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '/changes')
+  assert.match(sent.at(-1).text, /干净/)
+})
+
+test('changes command reports a non-git workspace', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent } = harness
+  bridge.runGit = async () => {
+    throw new Error('fatal: not a git repository (or any of the parent directories): .git')
+  }
+  bridge.discoverRepos = async () => []
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '/changes')
+  assert.match(sent.at(-1).text, /不是 git 仓库/)
+})
+
+test('changes command falls back to a single nested repository', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent, workspace } = harness
+  const nested = { name: 'dsh-qq-bridge', path: '/Users/liuqianhong/misc/dsh-qq-bridge' }
+  bridge.discoverRepos = async () => [nested]
+  bridge.runGit = async (args, cwd) => {
+    assert.deepEqual(args, ['status', '--short', '--branch'])
+    if (cwd === workspace.path) throw new Error('fatal: not a git repository')
+    assert.equal(cwd, nested.path)
+    return '## main\n M index.js\n'
+  }
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '/changes')
+  const text = sent.at(-1).text
+  assert.match(text, /misc\/dsh-qq-bridge/)
+  assert.match(text, /index\.js/)
+})
+
 test('approval request can be allowed from QQ', async () => {
   const harness = createHarness()
   const { bridge, chat, sent } = harness
@@ -573,6 +687,7 @@ test('normalizeConfig falls back to defaults and environment secret', () => {
   process.env.QQ_BRIDGE_TEST_SECRET = 'from-env'
   const options = normalizeConfig({ appId: 'a', clientSecretEnv: 'QQ_BRIDGE_TEST_SECRET' })
   assert.equal(options.historyHideLatestUser, true)
+  assert.equal(options.diffColors, true)
   assert.equal(options.maxReplyChars, 2000)
   assert.equal(options.clientSecret, 'from-env')
   assert.equal(options.maxMenuItems, 8)

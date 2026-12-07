@@ -6,9 +6,13 @@
  * and assistant replies between QQ and that DSH session.
  */
 
+import { execFile } from 'node:child_process'
 import { promises as fsp } from 'node:fs'
 import { homedir, hostname } from 'node:os'
 import nodePath from 'node:path'
+import { promisify } from 'node:util'
+
+const execFileAsync = promisify(execFile)
 
 import { acquireInstanceLock } from './lib/instance-lock.js'
 import { QQGateway } from './lib/qq-gateway.js'
@@ -37,6 +41,7 @@ const HELP_TEXT = [
   '/newworkspace（新建工作区） <名称或绝对路径>  新建并进入工作区（仅私聊）',
   '/use（进入） N        进入第 N 个会话',
   '/status（状态）       查看当前会话状态',
+  '/changes（变更）      文件树 + 序号查看单个文件差异',
   '/model（模型）        查看/切换当前模型',
   '/stop（停止）         停止当前回合',
   '/end（退出）          结束当前 QQ 会话绑定',
@@ -49,6 +54,7 @@ const HELP_TEXT = [
 const QQ_MENU_ITEMS = [
   { type: 'send_message', name: '会话', send_message: '/sessions' },
   { type: 'send_message', name: '工作区', send_message: '/workspace' },
+  { type: 'send_message', name: '变更', send_message: '/changes' },
   { type: 'send_message', name: '模型', send_message: '/model' },
 ]
 
@@ -107,12 +113,12 @@ const INTERNAL_HISTORY_BLOCKS = /<(system-reminder|available_skills|environment_
 
 const BRIDGE_COMMANDS = new Set([
   'workspace', 'list', 'sessions', 'new', 'use', 'resume',
-  'status', 'stop', 'end', 'help', 'whoami', 'newworkspace', 'addworkspace',
+  'status', 'changes', 'diff', 'stop', 'end', 'help', 'whoami', 'newworkspace', 'addworkspace',
   'model', 'models',
   'y', 'yes', 'n', 'no',
   '工作区', '工作区列表', '会话', '会话列表', '列表',
   '新建', '新会话', '新建会话', '状态', '停止', '结束', '退出', '帮助',
-  '我是谁', '新建工作区', '添加工作区', '模型', '切换模型', '同意', '允许', '拒绝', '不同意',
+  '我是谁', '新建工作区', '添加工作区', '模型', '切换模型', '变更', '文件变更', '同意', '允许', '拒绝', '不同意',
 ])
 
 const INTERNAL_HISTORY_LINE_PREFIXES = [
@@ -142,6 +148,53 @@ function isBridgeCommand(value) {
   const first = String(value ?? '').trim().split(/\s+/)[0]?.toLowerCase()
   if (first === undefined || first.length === 0) return false
   return BRIDGE_COMMANDS.has(first) || BRIDGE_COMMANDS.has(first.replace(/^[／/]/, ''))
+}
+
+function formatDiffForChat(value) {
+  const lines = String(value ?? '').split('\n')
+  const body = []
+  let added = 0
+  let removed = 0
+  let hunks = 0
+  for (const line of lines) {
+    if (/^(diff --git |index |--- |\+\+\+ )/.test(line)) continue
+    if (line.startsWith('@@')) {
+      hunks += 1
+      body.push('', `── 改动 ${hunks} ──`, line)
+      continue
+    }
+    if (line.startsWith('+')) added += 1
+    else if (line.startsWith('-')) removed += 1
+    body.push(line)
+  }
+  return { text: body.join('\n').trimEnd(), added, removed, hunks }
+}
+
+function splitDiffPages(text, limit) {
+  const lines = String(text ?? '').split('\n')
+  const pages = []
+  let current = ''
+  for (const line of lines) {
+    if (line.length > limit) {
+      if (current.length > 0) {
+        pages.push(current)
+        current = ''
+      }
+      for (let index = 0; index < line.length; index += limit) {
+        pages.push(line.slice(index, index + limit))
+      }
+      continue
+    }
+    const next = current.length === 0 ? line : `${current}\n${line}`
+    if (next.length > limit && current.length > 0) {
+      pages.push(current)
+      current = line
+    } else {
+      current = next
+    }
+  }
+  if (current.length > 0) pages.push(current)
+  return pages.length > 0 ? pages : ['']
 }
 
 function modelLabel(selection) {
@@ -195,6 +248,7 @@ function normalizeConfig(raw) {
     })(),
     statusLine: source.statusLine !== false,
     modelInStatus: source.modelInStatus !== false,
+    diffColors: source.diffColors !== false,
     historyMessages: clampInt(source.historyMessages, 0, 20, 4),
     historyInGroup: source.historyInGroup === true,
     historyHideLatestUser: source.historyHideLatestUser !== false,
@@ -271,6 +325,10 @@ class QQBridge {
         model: undefined,
         modelChoices: [],
         allSessionChoices: [],
+        changeFiles: [],
+        changeContext: undefined,
+        changeArg: '',
+        diff: undefined,
         menu: { mode: 'idle', workspaceIds: [], sessionIds: [] },
         inbound: undefined,
         sendChain: Promise.resolve(),
@@ -382,6 +440,16 @@ class QQBridge {
         return
       }
 
+      if (chat.menu.mode === 'diff') {
+        await this.handleDiffMenu(chat, text)
+        return
+      }
+
+      if (chat.menu.mode === 'changes') {
+        await this.handleChangesMenu(chat, text)
+        return
+      }
+
       if (chat.menu.mode === 'all-sessions') {
         await this.handleAllSessionsMenu(chat, text)
         return
@@ -489,6 +557,11 @@ class QQBridge {
     }
     if (firstWord === '/status' || lower === 'status' || bare === '状态') {
       await this.showStatus(chat)
+      return true
+    }
+    if (firstWord === '/changes' || firstWord === '/diff' || lower === 'changes' || lower === 'diff'
+      || bare === '变更' || bare === '文件变更') {
+      await this.showChanges(chat, rest)
       return true
     }
     if (firstWord === '/model' || firstWord === '/models' || lower === 'model' || lower === 'models'
@@ -1177,6 +1250,322 @@ class QQBridge {
     }
   }
 
+  async runGit(args, cwd) {
+    const { stdout } = await execFileAsync('git', args, {
+      cwd,
+      timeout: 15_000,
+      maxBuffer: 2 * 1024 * 1024,
+      windowsHide: true,
+    })
+    return stdout
+  }
+
+  async discoverRepos(root) {
+    const repos = []
+    let entries
+    try {
+      entries = await fsp.readdir(root, { withFileTypes: true })
+    } catch {
+      return repos
+    }
+    for (const entry of entries) {
+      if (!entry.isDirectory() || entry.name.startsWith('.') || entry.name === 'node_modules') continue
+      const repoPath = nodePath.join(root, entry.name)
+      try {
+        await fsp.access(nodePath.join(repoPath, '.git'))
+        repos.push({ name: entry.name, path: repoPath })
+      } catch {
+        // not a repository
+      }
+    }
+    return repos.sort((left, right) => left.name.localeCompare(right.name))
+  }
+
+  async showChanges(chat, arg) {
+    if (chat.workspaceId === undefined) {
+      await this.send(chat, '当前没有选择工作区。回复 /workspace（工作区）选择。')
+      return
+    }
+    const workspace = this.ctx.workspaceRegistry.get(chat.workspaceId)
+    if (workspace === undefined) {
+      await this.send(chat, '当前工作区不存在，请重新选择。')
+      return
+    }
+    const raw = String(arg ?? '').trim()
+    let target = workspace.path
+    let label = workspace.title
+    if (raw.length > 0) {
+      target = nodePath.resolve(workspace.path, raw)
+      const relative = nodePath.relative(workspace.path, target)
+      if (relative.startsWith('..') || nodePath.isAbsolute(relative)) {
+        await this.send(chat, '子路径必须位于当前工作区内。')
+        return
+      }
+      label = `${workspace.title}/${relative || '.'}`
+    }
+    let status
+    try {
+      status = await this.runGit(['status', '--short', '--branch'], target)
+    } catch (error) {
+      const message = errorMessage(error)
+      if (raw.length > 0 || !/not a git repository/i.test(message)) {
+        await this.send(chat, /not a git repository/i.test(message)
+          ? `「${label}」不是 git 仓库。`
+          : `读取工作区变更失败：${truncate(message, 300)}`)
+        return
+      }
+      const repos = await this.discoverRepos(workspace.path)
+      if (repos.length === 0) {
+        await this.send(chat, `当前工作区「${workspace.title}」不是 git 仓库，也没有找到子仓库。`)
+        return
+      }
+      if (repos.length > 1) {
+        await this.send(chat, [
+          `当前工作区「${workspace.title}」不是 git 仓库，找到多个子仓库：`,
+          ...repos.map((repo) => `- ${repo.name}`),
+          '请用 /changes <子目录> 查看其中一个。',
+        ].join('\n'))
+        return
+      }
+      target = repos[0].path
+      label = `${workspace.title}/${repos[0].name}`
+      try {
+        status = await this.runGit(['status', '--short', '--branch'], target)
+      } catch (repoError) {
+        await this.send(chat, `读取工作区变更失败：${truncate(errorMessage(repoError), 300)}`)
+        return
+      }
+    }
+    const lines = String(status)
+      .split('\n')
+      .map((line) => line.replace(/\r$/, ''))
+      .filter((line) => line.trim().length > 0)
+    const branch = lines[0]?.startsWith('## ') ? lines.shift() : ''
+    const files = []
+    for (const line of lines) {
+      const code = line.slice(0, 2)
+      let filePath = line.slice(3).trim()
+      let original
+      if (filePath.includes(' -> ')) {
+        const parts = filePath.split(' -> ')
+        original = parts[0]
+        filePath = parts[1]
+      }
+      if (filePath.length === 0) continue
+      files.push({ path: filePath, status: code.trim() || code, original })
+    }
+    if (files.length === 0) {
+      await this.send(chat, `📂 「${label}」干净。${branch ? `\n${branch}` : ''}`)
+      return
+    }
+    const root = { dirs: new Map(), files: [] }
+    for (const file of files) {
+      const parts = file.path.split('/')
+      let node = root
+      for (let index = 0; index < parts.length - 1; index += 1) {
+        const name = parts[index]
+        if (!node.dirs.has(name)) node.dirs.set(name, { dirs: new Map(), files: [] })
+        node = node.dirs.get(name)
+      }
+      node.files.push({ ...file, name: parts[parts.length - 1] })
+    }
+    const treeLines = []
+    const choices = []
+    const render = (node, prefix) => {
+      const directories = [...node.dirs.entries()].sort(([left], [right]) => left.localeCompare(right))
+      const entries = [
+        ...directories.map(([name, child]) => ({ type: 'dir', name, child })),
+        ...node.files
+          .slice()
+          .sort((left, right) => left.name.localeCompare(right.name))
+          .map((file) => ({ type: 'file', name: file.name, file })),
+      ]
+      entries.forEach((entry, index) => {
+        const last = index === entries.length - 1
+        const connector = last ? '└─ ' : '├─ '
+        if (entry.type === 'dir') {
+          treeLines.push(`${prefix}${connector}${entry.name}/`)
+          render(entry.child, `${prefix}${last ? '   ' : '│  '}`)
+          return
+        }
+        const number = choices.length + 1
+        choices.push(entry.file)
+        treeLines.push(`${prefix}${connector}[${number}] ${entry.name}  ${entry.file.status}`)
+      })
+    }
+    render(root, '')
+    chat.changeFiles = choices
+    chat.changeContext = { target, label }
+    chat.changeArg = raw
+    chat.menu = { mode: 'changes', workspaceIds: [], sessionIds: [] }
+    const visible = choices.slice(0, 40)
+    const tree = treeLines.slice(0, 80).join('\n')
+    const body = [
+      `📂 「${label}」变更（${choices.length} 个文件）：`,
+      '```',
+      ...(branch ? [branch] : []),
+      tree,
+      '```',
+      choices.length > visible.length ? `（仅显示前 ${visible.length} 个文件）` : '',
+      '回复文件序号查看差异；b 返回，x 取消。',
+    ].filter((line) => line.length > 0).join('\n')
+    const items = visible.slice(0, 8).map((file, index) => ({
+      label: String(index + 1),
+      data: String(index + 1),
+    }))
+    await this.sendMenu(chat, body, items, [
+      { label: '返回', data: 'b' },
+      { label: '取消', data: 'x' },
+    ], { numbered: false })
+  }
+
+  async handleChangesMenu(chat, text) {
+    const raw = text.trim()
+    const lower = raw.toLowerCase()
+    if (lower === 'x' || raw === '取消') {
+      chat.menu = { mode: 'idle', workspaceIds: [], sessionIds: [] }
+      chat.changeFiles = []
+      chat.changeContext = undefined
+      await this.send(chat, '已取消。')
+      return
+    }
+    if (lower === 'b' || raw === '返回') {
+      chat.menu = { mode: 'idle', workspaceIds: [], sessionIds: [] }
+      chat.changeFiles = []
+      chat.changeContext = undefined
+      await this.send(chat, '已返回。')
+      return
+    }
+    const index = parseIndex(raw, chat.changeFiles.length)
+    if (index === undefined) {
+      await this.send(chat, '请回复文件序号，或 b 返回 / x 取消。')
+      return
+    }
+    await this.showFileDiff(chat, chat.changeFiles[index])
+  }
+
+  async showFileDiff(chat, file) {
+    const context = chat.changeContext
+    if (context === undefined) {
+      await this.send(chat, '变更上下文已失效，请重新执行 /changes。')
+      return
+    }
+    let diff
+    try {
+      if (file.status === '??') {
+        const full = nodePath.join(context.target, file.path)
+        const stat = await fsp.stat(full)
+        if (stat.size > 200_000) {
+          await this.send(chat, `📄 ${file.path} 是未跟踪文件，大小 ${stat.size} 字节，超过 200 KB，未展开。`)
+          return
+        }
+        const content = await fsp.readFile(full, 'utf8')
+        diff = `diff --git a/${file.path} b/${file.path}\nnew file\n${content.split('\n').map((line) => `+${line}`).join('\n')}`
+      } else {
+        diff = await this.runGit(['diff', '--unified=2', 'HEAD', '--', file.path], context.target)
+      }
+    } catch (error) {
+      await this.send(chat, `读取文件差异失败：${truncate(errorMessage(error), 300)}`)
+      return
+    }
+    if (String(diff).trim().length === 0) {
+      await this.send(chat, `📄 ${file.path} 没有可显示的差异。`)
+      return
+    }
+    const formatted = formatDiffForChat(diff)
+    if (formatted.text.length === 0) {
+      await this.send(chat, `📄 ${file.path} 没有可显示的差异。`)
+      return
+    }
+    const limit = Math.max(400, this.options.maxReplyChars - 600)
+    const pages = splitDiffPages(formatted.text, limit)
+    chat.diff = {
+      file,
+      pages,
+      page: 0,
+      target: context.target,
+      label: context.label,
+      added: formatted.added,
+      removed: formatted.removed,
+      hunks: formatted.hunks,
+    }
+    chat.menu = { mode: 'diff', workspaceIds: [], sessionIds: [] }
+    await this.showDiffPage(chat, 0)
+  }
+
+  async showDiffPage(chat, page) {
+    const state = chat.diff
+    if (state === undefined || state.pages.length === 0) {
+      await this.send(chat, '差异上下文已失效，请重新执行 /changes。')
+      return
+    }
+    const index = Math.min(Math.max(page, 0), state.pages.length - 1)
+    state.page = index
+    const stats = index === 0
+      ? ` · +${state.added} -${state.removed}${state.hunks > 0 ? ` · ${state.hunks} 处改动` : ''}`
+      : ''
+    const header = `📄 ${state.label}/${state.file.path}（${index + 1}/${state.pages.length}）${stats}`
+    const controls = []
+    if (index > 0) controls.push({ label: '上一页', data: 'p' })
+    if (index < state.pages.length - 1) controls.push({ label: '下一页', data: 'n' })
+    controls.push({ label: '返回', data: 'b' })
+    const body = this.options.diffColors
+      ? [
+          header,
+          '```diff',
+          state.pages[index],
+          '```',
+          '',
+          '也可以直接回复 n/p/b。',
+        ].join('\n')
+      : [
+          header,
+          state.pages[index],
+          '',
+          '回复 n 下一页，p 上一页，b 返回。',
+        ].join('\n')
+    await this.sendMenu(chat, body, [], controls)
+  }
+
+  async handleDiffMenu(chat, text) {
+    const raw = text.trim()
+    const lower = raw.toLowerCase()
+    const state = chat.diff
+    if (state === undefined) {
+      chat.menu = { mode: 'idle', workspaceIds: [], sessionIds: [] }
+      await this.send(chat, '差异上下文已失效，请重新执行 /changes。')
+      return
+    }
+    if (lower === 'b' || raw === '返回') {
+      chat.diff = undefined
+      await this.showChanges(chat, chat.changeArg)
+      return
+    }
+    if (lower === 'x' || raw === '取消') {
+      chat.diff = undefined
+      chat.menu = { mode: 'idle', workspaceIds: [], sessionIds: [] }
+      await this.send(chat, '已取消。')
+      return
+    }
+    if (lower === 'n' || raw === '下一页' || lower === 'next') {
+      if (state.page >= state.pages.length - 1) {
+        await this.send(chat, '已经是最后一页。')
+        return
+      }
+      await this.showDiffPage(chat, state.page + 1)
+      return
+    }
+    if (lower === 'p' || raw === '上一页' || lower === 'prev') {
+      if (state.page <= 0) {
+        await this.send(chat, '已经是第一页。')
+        return
+      }
+      await this.showDiffPage(chat, state.page - 1)
+      return
+    }
+    await this.send(chat, '请回复 n 下一页、p 上一页，或 b 返回。')
+  }
+
   async showStatus(chat) {
     if (chat.sessionId === undefined) {
       await this.send(chat, '当前没有绑定会话。回复 /workspace（工作区）选择。')
@@ -1443,10 +1832,11 @@ class QQBridge {
     }
   }
 
-  keyboard(items, controls = []) {
+  keyboard(items, controls = [], options = {}) {
+    const numbered = options.numbered !== false
     const itemButtons = items.slice(0, 8).map((item, index) => this.button(
       `i${index}`,
-      `${index + 1}. ${item.label}`,
+      numbered ? `${index + 1}. ${item.label}` : item.label,
       item.data ?? String(index + 1),
       1,
     ))
@@ -1466,13 +1856,13 @@ class QQBridge {
     return { content: { rows: rows.slice(0, 5) } }
   }
 
-  async sendMenu(chat, text, items, controls = []) {
-    const options = {}
+  async sendMenu(chat, text, items, controls = [], options = {}) {
+    const sendOptions = {}
     if (this.options.markdown && this.options.buttons) {
-      options.markdown = true
-      options.keyboard = this.keyboard(items, controls)
+      sendOptions.markdown = true
+      sendOptions.keyboard = this.keyboard(items, controls, options)
     }
-    await this.send(chat, text, options)
+    await this.send(chat, text, sendOptions)
   }
 
   statusLine(chat) {

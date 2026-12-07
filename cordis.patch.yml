@@ -28,4 +28,5 @@
         historyHideLatestUser: true
         statusLine: true
         modelInStatus: true
+        diffColors: true
         verboseTools: false
