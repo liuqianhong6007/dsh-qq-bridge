@@ -326,6 +326,8 @@ class QQBridge {
         model: undefined,
         modelChoices: [],
         allSessionChoices: [],
+        repoChoices: [],
+        changeParent: undefined,
         changeFiles: [],
         changeContext: undefined,
         changeArg: '',
@@ -438,6 +440,11 @@ class QQBridge {
 
       if (chat.menu.mode === 'browse') {
         await this.handleBrowse(chat, text)
+        return
+      }
+
+      if (chat.menu.mode === 'repos') {
+        await this.handleRepoMenu(chat, text)
         return
       }
 
@@ -1286,8 +1293,16 @@ class QQBridge {
     return stdout
   }
 
-  async discoverRepos(root) {
+  async discoverRepos(root, depth = 0, seen = new Set()) {
     const repos = []
+    let real
+    try {
+      real = await fsp.realpath(root)
+    } catch {
+      return repos
+    }
+    if (seen.has(real)) return repos
+    seen.add(real)
     let entries
     try {
       entries = await fsp.readdir(root, { withFileTypes: true })
@@ -1295,19 +1310,83 @@ class QQBridge {
       return repos
     }
     for (const entry of entries) {
-      if (!entry.isDirectory() || entry.name.startsWith('.') || entry.name === 'node_modules') continue
+      if (entry.name.startsWith('.') || entry.name === 'node_modules') continue
       const repoPath = nodePath.join(root, entry.name)
+      let stat
       try {
-        await fsp.access(nodePath.join(repoPath, '.git'))
-        repos.push({ name: entry.name, path: repoPath })
+        stat = await fsp.stat(repoPath)
       } catch {
-        // not a repository
+        continue
       }
+      if (!stat.isDirectory()) continue
+      let gitStat
+      try {
+        gitStat = await fsp.stat(nodePath.join(repoPath, '.git'))
+      } catch {
+        gitStat = undefined
+      }
+      if (gitStat !== undefined) {
+        repos.push({ name: entry.name, path: repoPath })
+        continue
+      }
+      if (depth < 2) repos.push(...await this.discoverRepos(repoPath, depth + 1, seen))
     }
-    return repos.sort((left, right) => left.name.localeCompare(right.name))
+    return repos.sort((left, right) => left.path.localeCompare(right.path))
   }
 
-  async showChanges(chat, arg) {
+  async showRepoSelector(chat, workspace, repos) {
+    chat.repoChoices = repos
+    chat.menu = { mode: 'repos', workspaceIds: [], sessionIds: [] }
+    const shown = repos.slice(0, 20)
+    const lines = [`📂 工作区「${workspace.title}」找到 ${repos.length} 个 git 仓库：`]
+    shown.forEach((repo, index) => {
+      const relative = nodePath.relative(workspace.path, repo.path) || repo.name
+      lines.push(`${index + 1}. ${relative}`)
+    })
+    if (repos.length > shown.length) lines.push(`（共 ${repos.length} 个，仅显示前 ${shown.length} 个）`)
+    lines.push('回复序号查看该仓库的变更；b 返回，x 取消。')
+    const items = shown.slice(0, 8).map((repo, index) => ({
+      label: String(index + 1),
+      data: String(index + 1),
+    }))
+    await this.sendMenu(chat, lines.join('\n'), items, [
+      { label: '返回', data: 'b' },
+      { label: '取消', data: 'x' },
+    ], { numbered: false })
+  }
+
+  async handleRepoMenu(chat, text) {
+    const raw = text.trim()
+    const lower = raw.toLowerCase()
+    if (lower === 'x' || raw === '取消') {
+      chat.menu = { mode: 'idle', workspaceIds: [], sessionIds: [] }
+      chat.repoChoices = []
+      await this.send(chat, '已取消。')
+      return
+    }
+    if (lower === 'b' || raw === '返回') {
+      chat.menu = { mode: 'idle', workspaceIds: [], sessionIds: [] }
+      chat.repoChoices = []
+      await this.send(chat, '已返回。')
+      return
+    }
+    const index = parseIndex(raw, chat.repoChoices.length)
+    if (index === undefined) {
+      await this.send(chat, '请回复仓库序号，或 b 返回 / x 取消。')
+      return
+    }
+    const workspace = this.ctx.workspaceRegistry.get(chat.workspaceId)
+    const repo = chat.repoChoices[index]
+    chat.repoChoices = []
+    if (workspace === undefined || repo === undefined) {
+      chat.menu = { mode: 'idle', workspaceIds: [], sessionIds: [] }
+      await this.send(chat, '仓库上下文已失效，请重新执行 /changes。')
+      return
+    }
+    await this.showChanges(chat, nodePath.relative(workspace.path, repo.path))
+  }
+
+  async showChanges(chat, arg, parentArg) {
     if (chat.workspaceId === undefined) {
       await this.send(chat, '当前没有选择工作区。回复 /workspace（工作区）选择。')
       return
@@ -1317,6 +1396,7 @@ class QQBridge {
       await this.send(chat, '当前工作区不存在，请重新选择。')
       return
     }
+    chat.changeParent = parentArg
     const raw = String(arg ?? '').trim()
     let target = workspace.path
     let label = workspace.title
@@ -1346,11 +1426,7 @@ class QQBridge {
         return
       }
       if (repos.length > 1) {
-        await this.send(chat, [
-          `当前工作区「${workspace.title}」不是 git 仓库，找到多个子仓库：`,
-          ...repos.map((repo) => `- ${repo.name}`),
-          '请用 /changes <子目录> 查看其中一个。',
-        ].join('\n'))
+        await this.showRepoSelector(chat, workspace, repos)
         return
       }
       target = repos[0].path
@@ -1372,13 +1448,35 @@ class QQBridge {
       const code = line.slice(0, 2)
       let filePath = line.slice(3).trim()
       let original
+      let directory = false
       if (filePath.includes(' -> ')) {
         const parts = filePath.split(' -> ')
         original = parts[0]
         filePath = parts[1]
       }
+      if (filePath.endsWith('/')) {
+        directory = true
+        filePath = filePath.replace(/\/+$/, '')
+      }
       if (filePath.length === 0) continue
-      files.push({ path: filePath, status: code.trim() || code, original })
+      let repo = false
+      if (!directory && (code.trim() === '??')) {
+        try {
+          const entryStat = await fsp.stat(nodePath.join(target, filePath))
+          if (entryStat.isDirectory()) directory = true
+        } catch {
+          // keep as a normal untracked entry
+        }
+      }
+      if (directory) {
+        try {
+          await fsp.stat(nodePath.join(target, filePath, '.git'))
+          repo = true
+        } catch {
+          repo = false
+        }
+      }
+      files.push({ path: filePath, status: code.trim() || code, original, directory, repo })
     }
     if (files.length === 0) {
       await this.send(chat, `📂 「${label}」干净。${branch ? `\n${branch}` : ''}`)
@@ -1416,7 +1514,8 @@ class QQBridge {
         }
         const number = choices.length + 1
         choices.push(entry.file)
-        treeLines.push(`${prefix}${connector}[${number}] ${entry.name}  ${entry.file.status}`)
+        treeLines.push(`${prefix}${connector}[${number}] ${entry.name}${entry.file.directory ? '/' : ''}`
+          + `  ${entry.file.repo ? '(git 仓库)' : entry.file.status}`)
       })
     }
     render(root, '')
@@ -1456,6 +1555,12 @@ class QQBridge {
       return
     }
     if (lower === 'b' || raw === '返回') {
+      if (chat.changeParent !== undefined) {
+        const parent = chat.changeParent
+        chat.changeParent = undefined
+        await this.showChanges(chat, parent)
+        return
+      }
       chat.menu = { mode: 'idle', workspaceIds: [], sessionIds: [] }
       chat.changeFiles = []
       chat.changeContext = undefined
@@ -1481,6 +1586,27 @@ class QQBridge {
       if (file.status === '??') {
         const full = nodePath.join(context.target, file.path)
         const stat = await fsp.stat(full)
+        if (stat.isDirectory()) {
+          let nestedGit
+          try {
+            nestedGit = await fsp.stat(nodePath.join(full, '.git'))
+          } catch {
+            nestedGit = undefined
+          }
+          if (nestedGit !== undefined) {
+            const relative = nodePath.relative(context.target, full)
+            await this.showChanges(chat, relative, chat.changeArg)
+            return
+          }
+          const entries = await fsp.readdir(full, { withFileTypes: true })
+          const names = entries.slice(0, 10).map((entry) => `${entry.name}${entry.isDirectory() ? '/' : ''}`)
+          await this.send(chat, [
+            `📂 ${file.path} 是未跟踪目录，不是单个文件。`,
+            names.length > 0 ? `包含：${names.join('、')}${entries.length > names.length ? '…' : ''}` : '目录为空。',
+            '未跟踪目录不做逐行 diff。',
+          ].join('\n'))
+          return
+        }
         if (stat.size > 200_000) {
           await this.send(chat, `📄 ${file.path} 是未跟踪文件，大小 ${stat.size} 字节，超过 200 KB，未展开。`)
           return

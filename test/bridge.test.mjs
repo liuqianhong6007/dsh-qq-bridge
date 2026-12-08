@@ -554,6 +554,108 @@ test('long file diffs are paginated', async () => {
   assert.match(sent.at(-1).text, /1\/\d+/)
 })
 
+test('changes offers a selector when the workspace has multiple repositories', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent, workspace } = harness
+  const first = { name: 'a', path: `${workspace.path}/a` }
+  const second = { name: 'b', path: `${workspace.path}/b` }
+  bridge.discoverRepos = async () => [first, second]
+  bridge.runGit = async (args, cwd) => {
+    assert.deepEqual(args, ['status', '--short', '--branch'])
+    if (cwd === workspace.path) throw new Error('fatal: not a git repository')
+    assert.equal(cwd, second.path)
+    return '## main\n M index.js\n'
+  }
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '/changes')
+  assert.equal(chat.menu.mode, 'repos')
+  assert.match(sent.at(-1).text, /a/)
+  assert.match(sent.at(-1).text, /b/)
+  await bridge.handleMessage(chat, '2')
+  assert.match(sent.at(-1).text, /b\/index\.js|index\.js/)
+  assert.equal(chat.menu.mode, 'changes')
+})
+
+test('repository discovery follows symlinked directories', async () => {
+  const harness = createHarness()
+  const { bridge } = harness
+  const fs = await import('node:fs/promises')
+  const os = await import('node:os')
+  const path = await import('node:path')
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'qq-changes-root-'))
+  const repo = await fs.mkdtemp(path.join(os.tmpdir(), 'qq-changes-repo-'))
+  try {
+    await fs.mkdir(path.join(repo, '.git'))
+    await fs.symlink(repo, path.join(root, 'linked'), 'dir')
+    const repos = await bridge.discoverRepos(root)
+    assert.equal(repos.length, 1)
+    assert.equal(repos[0].name, 'linked')
+    assert.equal(repos[0].path, path.join(root, 'linked'))
+  } finally {
+    await fs.rm(root, { recursive: true, force: true })
+    await fs.rm(repo, { recursive: true, force: true })
+  }
+})
+
+test('selecting an untracked nested repository opens its changes', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent, workspace } = harness
+  const fs = await import('node:fs/promises')
+  const os = await import('node:os')
+  const path = await import('node:path')
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'qq-changes-nested-'))
+  const nested = path.join(root, 'csv-file')
+  try {
+    await fs.mkdir(path.join(nested, '.git'), { recursive: true })
+    workspace.path = root
+    bridge.runGit = async (args, cwd) => {
+      assert.deepEqual(args, ['status', '--short', '--branch'])
+      if (cwd === root) return '## main\n?? csv-file/\n'
+      assert.equal(cwd, nested)
+      return '## main\n M data.csv\n'
+    }
+    await bridge.handleMessage(chat, 'hi')
+    await bridge.handleMessage(chat, '1')
+    await bridge.handleMessage(chat, '/changes')
+    assert.match(sent.at(-1).text, /git 仓库/)
+    await bridge.handleMessage(chat, '1')
+    assert.match(sent.at(-1).text, /csv-file/)
+    assert.match(sent.at(-1).text, /data\.csv/)
+    assert.equal(chat.menu.mode, 'changes')
+    await bridge.handleMessage(chat, 'b')
+    assert.match(sent.at(-1).text, /csv-file/)
+    assert.match(sent.at(-1).text, /git 仓库/)
+  } finally {
+    await fs.rm(root, { recursive: true, force: true })
+  }
+})
+
+test('selecting an untracked directory reports it instead of reading it', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent, workspace } = harness
+  const fs = await import('node:fs/promises')
+  const os = await import('node:os')
+  const path = await import('node:path')
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'qq-changes-dir-'))
+  try {
+    await fs.mkdir(path.join(root, 'newdir'))
+    workspace.path = root
+    bridge.runGit = async (args) => {
+      assert.deepEqual(args, ['status', '--short', '--branch'])
+      return '## main\n?? newdir/\n'
+    }
+    await bridge.handleMessage(chat, 'hi')
+    await bridge.handleMessage(chat, '1')
+    await bridge.handleMessage(chat, '/changes')
+    await bridge.handleMessage(chat, '1')
+    assert.match(sent.at(-1).text, /newdir/)
+    assert.match(sent.at(-1).text, /未跟踪目录/)
+  } finally {
+    await fs.rm(root, { recursive: true, force: true })
+  }
+})
+
 test('changes command reports a clean workspace', async () => {
   const harness = createHarness()
   const { bridge, chat, sent } = harness
