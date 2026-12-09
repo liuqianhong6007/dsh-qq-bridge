@@ -44,7 +44,7 @@ const HELP_TEXT = [
   '/change（变更）       查看文件变更树与单个文件差异',
   '/model（模型）        查看/切换当前模型',
   '/stop（停止）         停止当前回合',
-  '/end（退出）          结束当前 QQ 会话绑定',
+  '/unbind（解除绑定）   解除当前 QQ 与 DSH 会话的绑定（不结束 DSH 会话）',
   '/whoami（我是谁）     查看你的 OpenID',
   '/help（帮助）         显示本说明',
   '直接发送文字即可与当前会话对话。',
@@ -53,9 +53,9 @@ const HELP_TEXT = [
 
 const QQ_MENU_ITEMS = [
   { type: 'send_message', name: '会话', send_message: '/session' },
-  { type: 'send_message', name: '工作区', send_message: '/workspace' },
   { type: 'send_message', name: '变更', send_message: '/change' },
   { type: 'send_message', name: '模型', send_message: '/model' },
+  { type: 'send_message', name: '解除绑定', send_message: '/unbind' },
 ]
 
 const QQ_PANEL_ITEMS = [
@@ -67,7 +67,7 @@ const QQ_PANEL_ITEMS = [
   { type: 'command', name: 'change', desc: '查看文件变更' },
   { type: 'command', name: 'model', desc: '切换模型' },
   { type: 'command', name: 'help', desc: '命令帮助' },
-  { type: 'command', name: 'end', desc: '解除绑定' },
+  { type: 'command', name: 'unbind', desc: '解除绑定' },
 ]
 
 function sameItems(left, right, keyOf) {
@@ -114,7 +114,7 @@ const INTERNAL_HISTORY_BLOCKS = /<(system-reminder|available_skills|environment_
 
 const BRIDGE_COMMANDS = new Set([
   'workspace', 'cursession', 'session', 'newsession', 'use', 'resume',
-  'status', 'changes', 'diff', 'stop', 'end', 'help', 'whoami', 'newworkspace', 'addworkspace',
+  'status', 'changes', 'diff', 'stop', 'unbind', 'help', 'whoami', 'newworkspace', 'addworkspace',
   'model', 'models',
   'y', 'yes', 'n', 'no',
   '工作区', '工作区列表', '会话', '会话列表', '列表',
@@ -725,10 +725,10 @@ class QQBridge {
       await this.stopTurn(chat)
       return true
     }
-    if (firstWord === '/end' || lower === 'end'
-      || bare === '结束' || bare === '退出' || bare === '结束会话' || bare === '退出会话') {
+    if (firstWord === '/unbind' || lower === 'unbind'
+      || bare === '解除绑定' || bare === '结束' || bare === '退出' || bare === '结束会话' || bare === '退出会话') {
       this.unbindSession(chat)
-      await this.send(chat, '已结束当前会话绑定。回复 /workspace（工作区）重新选择。')
+      await this.send(chat, '已解除当前会话绑定。回复 /workspace（工作区）重新选择。')
       return true
     }
     if (firstWord === '/y' || firstWord === '/yes' || bare === '同意' || bare === '允许'
@@ -1593,7 +1593,7 @@ class QQBridge {
         lines.push('', entry.role === 'user' ? '👤 你' : '🤖 DSH', '', entry.text)
       }
     }
-    lines.push('', '直接发送文字即可对话；/status（状态）查看状态，/workspace（工作区）切换，/end（退出）退出。')
+    lines.push('', '直接发送文字即可对话；/status（状态）查看状态，/workspace（工作区）切换，/unbind（解除绑定）退出。')
     await this.send(chat, lines.join('\n'), { markdown: true })
   }
 
@@ -1612,7 +1612,7 @@ class QQBridge {
       chat.menu = { mode: 'idle', workspaceIds: [], sessionIds: [] }
       await this.send(
         chat,
-        '已新建会话。\n直接发送文字开始对话；/status（状态）查看状态，/workspace（工作区）切换，/end（退出）退出。',
+        '已新建会话。\n直接发送文字开始对话；/status（状态）查看状态，/workspace（工作区）切换，/unbind（解除绑定）退出。',
       )
     } catch (error) {
       await this.send(chat, `新建会话失败：${truncate(errorMessage(error), 300)}`)
