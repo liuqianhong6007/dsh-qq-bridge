@@ -60,6 +60,8 @@ node scripts/check-gateway.mjs <AppID> <ClientSecret>
     statusLine: true              # 仅助手回复开头显示当前工作区/会话
     modelInStatus: true           # 状态行附带当前模型
     diffColors: true              # /changes 用 diff 代码块（+ 绿 / - 红）
+    persistBindings: true         # 持久化 QQ ↔ DSH 会话绑定
+    stateFile: ''                 # 留空使用 ~/.dsh/qq-bridge-state-<appId>.json
     verboseTools: false
 ```
 
@@ -108,6 +110,8 @@ node scripts/check-gateway.mjs <AppID> <ClientSecret>
 | `/y`、`/n` | 允许一次 / 拒绝待审批的工具调用 |
 
 面板/快捷指令的标签是中文，命令提示写成 `/command（中文）`，两者可对照；面板描述里也带英文命令。
+
+QQ ↔ DSH 会话绑定会持久化到 stateFile（权限 600），重启后自动恢复；已归档或不存在的会话会被丢弃。
 
 会话列表的更新时间会显示为「5分钟」「2小时」「3天」「1个月」这类相对时间。底部菜单/面板的「会话」会把所有工作区的会话按工作区分组，会话名渲染成可点击的 `qqbot-cmd-input`：点击后预填 `/use 会话ID`，再点发送即可进入；底部只保留「返回 / 取消」按钮；不再截断列表条目（超长内容仍受 QQ 消息分片限制）。
 

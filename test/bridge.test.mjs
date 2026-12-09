@@ -82,6 +82,7 @@ function createHarness(overrides = {}) {
   const options = normalizeConfig({
     appId: 'app',
     clientSecret: 'secret',
+    persistBindings: false,
     ...overrides.config,
   })
   const bridge = new QQBridge(ctx, gateway, options)
@@ -480,6 +481,33 @@ test('workspace session list no longer truncates entries', async () => {
   assert.doesNotMatch(text, /仅显示前/)
 })
 
+test('session bindings persist and restore from the state file', async () => {
+  const fs = await import('node:fs/promises')
+  const os = await import('node:os')
+  const path = await import('node:path')
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'qq-bridge-state-'))
+  const stateFile = path.join(dir, 'bindings.json')
+  try {
+    const first = createHarness({ config: { persistBindings: true, stateFile } })
+    await first.bridge.handleMessage(first.chat, 'hi')
+    await first.bridge.handleMessage(first.chat, '1')
+    await first.bridge.handleMessage(first.chat, '/use s1')
+    await first.bridge.persistBindings()
+    const raw = JSON.parse(await fs.readFile(stateFile, 'utf8'))
+    assert.equal(raw.chats['c2c:u1'].sessionId, 's1')
+
+    const second = createHarness({ config: { persistBindings: true, stateFile } })
+    await second.bridge.restoreBindings()
+    const restored = second.bridge.chat('c2c:u1', { kind: 'user', openid: 'u1' })
+    assert.equal(restored.sessionId, 's1')
+    assert.equal(restored.workspaceId, 'w1')
+    assert.equal(second.bridge.chatForSession('s1'), restored)
+    await second.bridge.persistBindings()
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true })
+  }
+})
+
 test('new session reuses the selected workspace', async () => {
   const harness = createHarness()
   const { bridge, chat, sent } = harness
@@ -815,6 +843,7 @@ test('normalizeConfig falls back to defaults and environment secret', () => {
   process.env.QQ_BRIDGE_TEST_SECRET = 'from-env'
   const options = normalizeConfig({ appId: 'a', clientSecretEnv: 'QQ_BRIDGE_TEST_SECRET' })
   assert.equal(options.historyHideLatestUser, true)
+  assert.equal(options.persistBindings, true)
   assert.equal(options.diffColors, true)
   assert.equal(options.maxReplyChars, 2000)
   assert.equal(options.clientSecret, 'from-env')

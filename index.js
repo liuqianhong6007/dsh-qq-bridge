@@ -261,6 +261,12 @@ function normalizeConfig(raw) {
     statusLine: source.statusLine !== false,
     modelInStatus: source.modelInStatus !== false,
     diffColors: source.diffColors !== false,
+    persistBindings: source.persistBindings !== false,
+    stateFile: asString(source.stateFile) || nodePath.join(
+      homedir(),
+      '.dsh',
+      `qq-bridge-state-${String(source.appId ?? 'default').replace(/[^a-zA-Z0-9._-]/g, '_')}.json`,
+    ),
     historyMessages: clampInt(source.historyMessages, 0, 20, 4),
     historyInGroup: source.historyInGroup === true,
     historyHideLatestUser: source.historyHideLatestUser !== false,
@@ -295,6 +301,8 @@ class QQBridge {
     this.timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Shanghai'
     this.menusReady = false
     this.menusSettingUp = false
+    this.restoring = false
+    this.persistChain = Promise.resolve()
   }
 
   log(level, message) {
@@ -311,10 +319,14 @@ class QQBridge {
     this.gateway.start().catch((error) => {
       this.log('error', `gateway start failed: ${errorMessage(error)}`)
     })
+    this.restoreBindings().catch((error) => {
+      this.log('warn', `restore bindings failed: ${errorMessage(error)}`)
+    })
   }
 
   stop() {
     this.stopped = true
+    void this.persistBindings()
     for (const chat of this.chats.values()) {
       const pending = Array.isArray(chat.approvals) ? chat.approvals.slice() : []
       chat.approvals = []
@@ -322,6 +334,98 @@ class QQBridge {
     }
     this.bindings.clear()
     return this.gateway.stop()
+  }
+
+  persistScope(scope) {
+    if (scope?.kind === 'group') return { kind: 'group', groupOpenid: scope.groupOpenid }
+    if (scope?.kind === 'user') return { kind: 'user', openid: scope.openid }
+    return undefined
+  }
+
+  async restoreBindings() {
+    if (!this.options.persistBindings) return
+    let raw
+    try {
+      raw = await fsp.readFile(nodePath.resolve(this.options.stateFile), 'utf8')
+    } catch {
+      return
+    }
+    let state
+    try {
+      state = JSON.parse(raw)
+    } catch {
+      return
+    }
+    const records = state?.chats
+    if (records === null || typeof records !== 'object') return
+    let items = []
+    try {
+      const value = await this.ctx.sessionController.list({}, AbortSignal.timeout(20_000))
+      items = Array.isArray(value?.items) ? value.items : []
+    } catch {
+      return
+    }
+    const archived = new Set((this.ctx.workspaceRegistry.archivedSessionIds ?? []).map(String))
+    this.restoring = true
+    try {
+      for (const [key, record] of Object.entries(records)) {
+        if (record === null || typeof record !== 'object') continue
+        const scope = record.scope
+        if (scope?.kind !== 'user' && scope?.kind !== 'group') continue
+        if (scope.kind === 'user' && typeof scope.openid !== 'string') continue
+        if (scope.kind === 'group' && typeof scope.groupOpenid !== 'string') continue
+        if (!this.isAllowed(scope)) continue
+        const sessionId = String(record.sessionId ?? '')
+        if (sessionId.length === 0 || archived.has(sessionId)) continue
+        const item = items.find((candidate) => String(candidate.sessionId) === sessionId)
+        if (item === undefined || item.origin === 'subagent') continue
+        const workspace = record.workspaceId === undefined
+          ? this.workspaceForSession(sessionId)
+          : this.ctx.workspaceRegistry.get(record.workspaceId)
+        if (workspace === undefined) continue
+        const chat = this.chat(key, scope)
+        chat.workspaceId = workspace.id
+        chat.workspaceTitle = workspace.title
+        chat.sessionId = sessionId
+        chat.sessionTitle = sessionLabel(item)
+        chat.model = this.defaultModelSelection()
+        chat.menu = { mode: 'idle', workspaceIds: [], sessionIds: [] }
+        this.bindings.set(sessionId, key)
+      }
+    } finally {
+      this.restoring = false
+    }
+    void this.persistBindings()
+  }
+
+  persistBindings() {
+    if (!this.options.persistBindings || this.restoring) return Promise.resolve()
+    const chats = {}
+    for (const chat of this.chats.values()) {
+      if (chat.sessionId === undefined) continue
+      const scope = this.persistScope(chat.scope)
+      if (scope === undefined) continue
+      chats[chat.key] = {
+        scope,
+        workspaceId: chat.workspaceId,
+        workspaceTitle: chat.workspaceTitle,
+        sessionId: chat.sessionId,
+        sessionTitle: chat.sessionTitle,
+        updatedAt: Date.now(),
+      }
+    }
+    const file = nodePath.resolve(this.options.stateFile)
+    const json = `${JSON.stringify({ version: 1, chats }, null, 2)}\n`
+    this.persistChain = this.persistChain.then(async () => {
+      await fsp.mkdir(nodePath.dirname(file), { recursive: true })
+      const temp = `${file}.tmp-${process.pid}`
+      await fsp.writeFile(temp, json, { mode: 0o600 })
+      await fsp.rename(temp, file)
+      await fsp.chmod(file, 0o600).catch(() => {})
+    }).catch((error) => {
+      this.log('warn', `persist bindings failed: ${errorMessage(error)}`)
+    })
+    return this.persistChain
   }
 
   chat(chatKey, scope) {
@@ -369,6 +473,7 @@ class QQBridge {
     chat.awaiting = undefined
     chat.buffer = []
     this.bindings.set(chat.sessionId, chat.key)
+    void this.persistBindings()
   }
 
   unbindSession(chat) {
@@ -378,6 +483,7 @@ class QQBridge {
     chat.model = undefined
     chat.awaiting = undefined
     chat.buffer = []
+    void this.persistBindings()
   }
 
   isAllowed(scope) {
@@ -2025,7 +2131,10 @@ class QQBridge {
     if (event === undefined || typeof event !== 'object') return
     if (event.type === 'session/title') {
       const title = asString(event.data?.title)
-      if (title.length > 0) chat.sessionTitle = title
+      if (title.length > 0) {
+        chat.sessionTitle = title
+        if (chat.sessionId !== undefined) void this.persistBindings()
+      }
       return
     }
     if (chat.awaiting === undefined) return

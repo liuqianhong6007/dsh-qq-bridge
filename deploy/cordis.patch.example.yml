@@ -20,6 +20,8 @@
     statusLine: true
     modelInStatus: true
     diffColors: true
+    persistBindings: true
+    stateFile: ''
     workspaceCreate: true
     workspaceRoot: '/absolute/path/to/workspaces'
     instanceLock: true

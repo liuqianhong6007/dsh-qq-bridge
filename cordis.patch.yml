@@ -27,4 +27,6 @@
         statusLine: true
         modelInStatus: true
         diffColors: true
+        persistBindings: true
+        stateFile: ''
         verboseTools: false
