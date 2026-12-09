@@ -198,6 +198,14 @@ function splitDiffPages(text, limit) {
   return pages.length > 0 ? pages : ['']
 }
 
+function escapeCmdInput(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+}
+
 function modelLabel(selection) {
   if (selection === undefined || selection === null || typeof selection.model !== 'string') return '未知'
   return selection.provider ? `${selection.model}（${selection.provider}）` : selection.model
@@ -234,7 +242,6 @@ function normalizeConfig(raw) {
     approvalTimeoutMs: clampInt(source.approvalTimeoutMs, 30000, 1800000, 600000),
     autoApprove: source.autoApprove === true,
     allowActiveMessages: source.allowActiveMessages !== false,
-    markdown: source.markdown !== false,
     buttons: source.buttons !== false,
     menus: source.menus !== false,
     bottomMenu: source.bottomMenu !== false,
@@ -327,6 +334,8 @@ class QQBridge {
         modelChoices: [],
         allSessionChoices: [],
         repoChoices: [],
+        lastSessionIds: [],
+        lastSessionWorkspaceIds: [],
         changeParent: undefined,
         changeFiles: [],
         changeContext: undefined,
@@ -521,7 +530,8 @@ class QQBridge {
     }
     if (firstWord === '/workspace' || lower === 'workspace'
       || bare === '工作区' || bare === '工作区列表') {
-      await this.showWorkspaces(chat)
+      if (rest.length > 0) await this.selectWorkspaceByRef(chat, rest)
+      else await this.showWorkspaces(chat)
       return true
     }
     if (firstWord === '/whoami' || lower === 'whoami' || bare === '我是谁') {
@@ -555,11 +565,11 @@ class QQBridge {
       return true
     }
     if (firstWord === '/use' || firstWord === '/resume') {
-      const index = parseIndex(rest, chat.menu.sessionIds.length)
+      const index = parseIndex(rest, chat.lastSessionIds.length)
       if (index === undefined) {
-        await this.send(chat, '用法：/use（进入）序号（先用 /list（列表）查看序号）')
+        await this.send(chat, '用法：/use（进入）序号（先用 /list（列表）或 /sessions 查看序号）')
       } else {
-        await this.selectSession(chat, index)
+        await this.selectSession(chat, index, chat.lastSessionIds, chat.lastSessionWorkspaceIds)
       }
       return true
     }
@@ -574,7 +584,8 @@ class QQBridge {
     }
     if (firstWord === '/model' || firstWord === '/models' || lower === 'model' || lower === 'models'
       || bare === '模型' || bare === '切换模型') {
-      await this.showModels(chat)
+      if (rest.length > 0) await this.selectModelByRef(chat, rest)
+      else await this.showModels(chat)
       return true
     }
     if (firstWord === '/stop' || lower === 'stop' || bare === '停止') {
@@ -847,19 +858,17 @@ class QQBridge {
     if (chat.model === undefined && catalog?.default?.provider && catalog?.default?.model) {
       chat.model = { provider: catalog.default.provider, model: catalog.default.model }
     }
-    const lines = [`当前模型：${modelLabel(chat.model ?? catalog?.default)}`, '', '可用模型：']
-    shown.forEach((choice, index) => {
-      lines.push(`${index + 1}. ${choice.name}（${choice.providerName}）`)
+    const lines = [`当前模型：${modelLabel(chat.model ?? catalog?.default)}`, '', '可用模型：', '']
+    shown.forEach((choice) => {
+      const label = `🧠 ${choice.name}（${choice.providerName}）`
+      const text = `${choice.provider}/${choice.model}`
+      lines.push(`<qqbot-cmd-input text="/model ${escapeCmdInput(text)}" show="${escapeCmdInput(label)}" reference="false"/>`)
     })
     if (choices.length > shown.length) {
       lines.push(`（共 ${choices.length} 个，仅显示前 ${shown.length} 个）`)
     }
-    lines.push('', '回复序号切换；b 返回；x 取消。')
-    const items = shown.slice(0, 8).map((choice, index) => ({
-      label: choice.name,
-      data: String(index + 1),
-    }))
-    await this.sendMenu(chat, lines.join('\n'), items, [
+    lines.push('', '点击模型会预填 /model provider/model，再点发送；b 返回；x 取消。')
+    await this.sendMenu(chat, lines.join('\n'), [], [
       { label: '返回', data: 'b' },
       { label: '取消', data: 'x' },
     ])
@@ -876,9 +885,13 @@ class QQBridge {
     }
     const index = parseIndex(raw, chat.modelChoices.length)
     if (index === undefined) {
-      await this.send(chat, '请回复模型序号，或 b 返回 / x 取消。')
+      await this.send(chat, '请点击模型，或回复模型序号；b 返回 / x 取消。')
       return
     }
+    await this.switchModel(chat, chat.modelChoices[index])
+  }
+
+  async switchModel(chat, choice) {
     if (chat.sessionId === undefined) {
       chat.menu = { mode: 'idle', workspaceIds: [], sessionIds: [] }
       chat.modelChoices = []
@@ -889,7 +902,6 @@ class QQBridge {
       await this.send(chat, '当前 DSH 不支持切换模型。')
       return
     }
-    const choice = chat.modelChoices[index]
     try {
       const result = await this.ctx.sessionController.selectModel({
         sessionId: chat.sessionId,
@@ -905,6 +917,61 @@ class QQBridge {
     }
   }
 
+  async selectModelByRef(chat, ref) {
+    if (chat.sessionId === undefined) {
+      await this.send(chat, '当前没有绑定会话。请先选择会话。')
+      return
+    }
+    const numeric = parseIndex(String(ref).trim(), chat.modelChoices.length)
+    if (numeric !== undefined) {
+      await this.switchModel(chat, chat.modelChoices[numeric])
+      return
+    }
+    if (typeof this.ctx.sessionController.modelCatalog !== 'function') {
+      await this.send(chat, '当前 DSH 不支持模型目录。')
+      return
+    }
+    let catalog
+    try {
+      catalog = await this.ctx.sessionController.modelCatalog()
+    } catch (error) {
+      await this.send(chat, `读取模型目录失败：${truncate(errorMessage(error), 300)}`)
+      return
+    }
+    const choices = []
+    for (const group of catalog?.groups ?? []) {
+      for (const model of group?.models ?? []) {
+        choices.push({
+          provider: group.id,
+          providerName: group.name ?? group.id,
+          model: model.id,
+          name: model.name ?? model.id,
+        })
+      }
+    }
+    const query = String(ref).trim().toLowerCase()
+    const fields = (choice) => [
+      choice.model,
+      choice.name,
+      `${choice.provider}/${choice.model}`,
+      `${choice.providerName}/${choice.name}`,
+    ].map((value) => String(value).toLowerCase())
+    let matches = choices.filter((choice) => fields(choice).includes(query))
+    if (matches.length === 0) {
+      matches = choices.filter((choice) => fields(choice).some((value) => value.includes(query)))
+    }
+    if (matches.length === 0) {
+      await this.send(chat, `没有找到模型「${truncate(ref, 40)}」；发送 /model 查看列表。`)
+      return
+    }
+    if (matches.length > 1) {
+      const names = matches.slice(0, 10).map((choice) => `${choice.name}（${choice.providerName}/${choice.model}）`)
+      await this.send(chat, [`匹配到多个模型：`, ...names, '请用更完整的 provider/model 名称。'].join('\n'))
+      return
+    }
+    await this.switchModel(chat, matches[0])
+  }
+
   async showWorkspaces(chat, intro) {
     let workspaces = []
     try {
@@ -918,29 +985,61 @@ class QQBridge {
       await this.send(chat, '当前 DSH 还没有工作区。请先在桌面端添加工作区，然后回复 /workspace（工作区）重试。')
       return
     }
-    const shown = workspaces.slice(0, this.options.maxMenuItems)
+    const shown = workspaces.slice(0, 20)
     chat.menu = {
       mode: 'workspaces',
       workspaceIds: shown.map((workspace) => workspace.id),
       sessionIds: [],
     }
-    const lines = [intro ?? '请选择工作区（回复序号）：']
-    shown.forEach((workspace, index) => {
+    const lines = [intro ?? '请选择工作区：', '']
+    shown.forEach((workspace) => {
       const path = truncate(workspace.path ?? '', 70)
-      lines.push(`${index + 1}. ${truncate(workspace.title || path, 40)}`)
-      lines.push(`   ${path}`)
+      const title = truncate(workspace.title || path, 40)
+      const label = `📁 ${title}${path ? ` · ${path}` : ''}`
+      lines.push(`<qqbot-cmd-input text="/workspace ${escapeCmdInput(workspace.title || path)}" show="${escapeCmdInput(label)}" reference="false"/>`)
     })
     if (workspaces.length > shown.length) {
       lines.push(`（共 ${workspaces.length} 个工作区，仅显示前 ${shown.length} 个）`)
     }
-    lines.push('回复序号选择工作区；/help 查看命令。')
-    const buttonItems = shown.map((workspace, index) => ({
-      label: workspace.title || workspace.path,
-      data: String(index + 1),
-    }))
-    await this.sendMenu(chat, lines.join('\n'), buttonItems, [
+    lines.push('', '点击工作区会预填 /workspace 名称，再点发送；也可以回复序号。')
+    await this.sendMenu(chat, lines.join('\n'), [], [
       { label: '刷新', data: '/workspace' },
     ])
+  }
+
+  async selectWorkspaceByRef(chat, ref) {
+    let workspaces
+    try {
+      workspaces = this.ctx.workspaceRegistry.list()
+    } catch (error) {
+      await this.send(chat, `读取工作区失败：${truncate(errorMessage(error), 300)}`)
+      return
+    }
+    const query = String(ref).trim().toLowerCase()
+    const fields = (workspace) => [
+      workspace.id,
+      workspace.title,
+      workspace.path,
+    ].map((value) => String(value ?? '').toLowerCase())
+    let matches = workspaces.filter((workspace) => fields(workspace).includes(query))
+    if (matches.length === 0) {
+      matches = workspaces.filter((workspace) => fields(workspace).some((value) => value.includes(query)))
+    }
+    if (matches.length === 0) {
+      await this.send(chat, `没有找到工作区「${truncate(ref, 40)}」；发送 /workspace 查看列表。`)
+      return
+    }
+    if (matches.length > 1) {
+      const names = matches.slice(0, 10).map((workspace) => `- ${workspace.title || workspace.path}`)
+      await this.send(chat, ['匹配到多个工作区：', ...names, '请用完整路径或 ID。'].join('\n'))
+      return
+    }
+    const workspace = matches[0]
+    this.unbindSession(chat)
+    chat.workspaceId = workspace.id
+    chat.workspaceTitle = workspace.title
+    chat.menu = { mode: 'sessions', workspaceIds: [], sessionIds: [] }
+    await this.showSessions(chat)
   }
 
   async selectWorkspace(chat, index) {
@@ -997,41 +1096,40 @@ class QQBridge {
       (right.sessions[0]?.item.updatedAt ?? 0) - (left.sessions[0]?.item.updatedAt ?? 0)
     ))
     const ordered = []
-    const tree = []
+    const groupedLines = []
     grouped.forEach((group, groupIndex) => {
-      const lastGroup = groupIndex === grouped.length - 1
-      tree.push(`${lastGroup ? '└─ ' : '├─ '}${truncate(group.workspace.title, 30)}/（${group.sessions.length}）`)
-      const indent = lastGroup ? '   ' : '│  '
-      group.sessions.forEach((entry, sessionIndex) => {
-        const lastSession = sessionIndex === group.sessions.length - 1
+      groupedLines.push(`**📁 ${truncate(group.workspace.title, 30)}**  （${group.sessions.length}）`)
+      group.sessions.forEach((entry) => {
         const number = ordered.length + 1
         ordered.push(entry)
         const time = formatRelativeTime(entry.item.updatedAt)
-        tree.push(`${indent}${lastSession ? '└─ ' : '├─ '}[${number}] ${truncate(sessionLabel(entry.item), 40)}`
-          + `${entry.item.running === true ? ' ▶' : ''}${time ? ` · ${time}` : ''}`)
+        const suffix = `${entry.item.running === true ? ' ▶' : ''}${time ? ` · ${time}` : ''}`
+        const label = `💬 ${truncate(sessionLabel(entry.item), 40)}${suffix}`
+        groupedLines.push(`<qqbot-cmd-input text="/use ${number}" show="${escapeCmdInput(label)}" reference="false"/>`)
       })
+      if (groupIndex < grouped.length - 1) groupedLines.push('')
     })
+    chat.allSessionChoices = ordered
+    chat.menu = {
+      mode: 'all-sessions',
+      workspaceIds: [],
+      sessionIds: ordered.map((entry) => String(entry.item.sessionId)),
+    }
+    chat.lastSessionIds = ordered.map((entry) => String(entry.item.sessionId))
+    chat.lastSessionWorkspaceIds = ordered.map((entry) => entry.workspace.id)
     const lines = [
       `📂 所有工作区的会话（${ordered.length} 个，${grouped.length} 个工作区）：`,
-      '```text',
-      ...tree,
-      '```',
+      '',
+      ...groupedLines,
     ]
-
-    chat.allSessionChoices = ordered
-    chat.menu = { mode: 'all-sessions', workspaceIds: [], sessionIds: [] }
     if (choices.length > shown.length) {
       lines.push(`（共 ${choices.length} 个，仅显示前 ${shown.length} 个）`)
     }
-    lines.push('回复序号进入会话；b 返回工作区列表；x 取消。')
-    const items = ordered.slice(0, 8).map((entry, index) => ({
-      label: String(index + 1),
-      data: String(index + 1),
-    }))
-    await this.sendMenu(chat, lines.join('\n'), items, [
+    lines.push('点击会话会预填 /use 序号，再点发送；b 返回，x 取消。')
+    await this.sendMenu(chat, lines.join('\n'), [], [
       { label: '返回', data: 'b' },
       { label: '取消', data: 'x' },
-    ], { numbered: false })
+    ])
   }
 
   async handleAllSessionsMenu(chat, text) {
@@ -1084,32 +1182,32 @@ class QQBridge {
       .filter((item) => !archived.has(String(item.sessionId)))
       .filter((item) => item.origin !== 'subagent')
       .sort((left, right) => (right.updatedAt ?? 0) - (left.updatedAt ?? 0))
-    const shown = sessions.slice(0, this.options.maxMenuItems)
+    const shown = sessions.slice(0, 20)
     chat.menu = {
       mode: 'sessions',
       workspaceIds: [],
       sessionIds: shown.map((item) => String(item.sessionId)),
     }
+    chat.lastSessionIds = shown.map((item) => String(item.sessionId))
+    chat.lastSessionWorkspaceIds = shown.map(() => workspace.id)
 
-    const lines = [`工作区「${truncate(workspace.title, 40)}」的会话：`]
+    const lines = [`**📁 ${truncate(workspace.title, 40)}** 的会话：`, '']
     if (shown.length === 0) {
       lines.push('（暂无会话）')
     } else {
       shown.forEach((item, index) => {
         const running = item.running === true ? ' ▶' : ''
         const time = formatRelativeTime(item.updatedAt)
-        lines.push(`${index + 1}. ${truncate(sessionLabel(item), 40)}${time ? ` · ${time}` : ''}${running}`)
+        const label = `💬 ${truncate(sessionLabel(item), 40)}${time ? ` · ${time}` : ''}${running}`
+        lines.push(`<qqbot-cmd-input text="/use ${index + 1}" show="${escapeCmdInput(label)}" reference="false"/>`)
       })
       if (sessions.length > shown.length) {
         lines.push(`（共 ${sessions.length} 个会话，仅显示前 ${shown.length} 个）`)
       }
     }
-    lines.push('回复序号进入会话；0 新建会话；b 返回工作区列表。')
-    const buttonItems = shown.map((item, index) => ({
-      label: sessionLabel(item),
-      data: String(index + 1),
-    }))
-    await this.sendMenu(chat, lines.join('\n'), buttonItems, [
+    lines.push('')
+    lines.push('点击会话会预填 /use 序号，再点发送；0 新建会话；b 返回工作区列表。')
+    await this.sendMenu(chat, lines.join('\n'), [], [
       { label: '＋ 新建会话', data: '0' },
       { label: '↩ 返回工作区', data: 'b' },
     ])
@@ -1204,19 +1302,37 @@ class QQBridge {
     }
   }
 
-  async selectSession(chat, index) {
-    const sessionId = chat.menu.sessionIds[index]
+  async selectSession(chat, index, sessionIds = chat.menu.sessionIds, workspaceIds = []) {
+    const sessionId = sessionIds[index]
     if (sessionId === undefined) {
-      await this.send(chat, '该序号无效，请回复 /list 重新查看。')
+      await this.send(chat, '该序号无效，请回复 /list 或 /sessions 重新查看。')
+      return
+    }
+    const archived = new Set((this.ctx.workspaceRegistry.archivedSessionIds ?? []).map(String))
+    if (archived.has(String(sessionId))) {
+      await this.send(chat, '该会话已归档，无法进入。')
       return
     }
     let title = `会话 ${String(sessionId).slice(-6)}`
+    let found
     try {
       const value = await this.ctx.sessionController.list({}, AbortSignal.timeout(20_000))
-      const found = (value?.items ?? []).find((item) => String(item.sessionId) === String(sessionId))
+      found = (value?.items ?? []).find((item) => String(item.sessionId) === String(sessionId))
       if (found !== undefined) title = sessionLabel(found)
     } catch {
-      // title fallback is enough
+      found = undefined
+    }
+    if (found === undefined) {
+      await this.send(chat, '该会话不存在或已被归档，请重新查看列表。')
+      return
+    }
+    const workspaceId = workspaceIds[index]
+    if (workspaceId !== undefined) {
+      const workspace = this.ctx.workspaceRegistry.get(workspaceId)
+      if (workspace !== undefined) {
+        chat.workspaceId = workspace.id
+        chat.workspaceTitle = workspace.title
+      }
     }
     this.bindSession(chat, sessionId, title)
     chat.menu = { mode: 'idle', workspaceIds: [], sessionIds: [] }
@@ -1230,7 +1346,7 @@ class QQBridge {
       }
     }
     lines.push('', '直接发送文字即可对话；/status（状态）查看状态，/workspace（工作区）切换，/end（退出）退出。')
-    await this.send(chat, lines.join('\n'), this.options.markdown ? { markdown: true } : {})
+    await this.send(chat, lines.join('\n'), { markdown: true })
   }
 
   async createSession(chat) {
@@ -1338,21 +1454,18 @@ class QQBridge {
     chat.repoChoices = repos
     chat.menu = { mode: 'repos', workspaceIds: [], sessionIds: [] }
     const shown = repos.slice(0, 20)
-    const lines = [`📂 工作区「${workspace.title}」找到 ${repos.length} 个 git 仓库：`]
-    shown.forEach((repo, index) => {
+    const lines = [`📂 工作区「${workspace.title}」找到 ${repos.length} 个 git 仓库：`, '']
+    shown.forEach((repo) => {
       const relative = nodePath.relative(workspace.path, repo.path) || repo.name
-      lines.push(`${index + 1}. ${relative}`)
+      lines.push(`<qqbot-cmd-input text="/changes ${escapeCmdInput(relative)}" show="${escapeCmdInput(`📁 ${relative}`)}" reference="false"/>`)
     })
     if (repos.length > shown.length) lines.push(`（共 ${repos.length} 个，仅显示前 ${shown.length} 个）`)
-    lines.push('回复序号查看该仓库的变更；b 返回，x 取消。')
-    const items = shown.slice(0, 8).map((repo, index) => ({
-      label: String(index + 1),
-      data: String(index + 1),
-    }))
-    await this.sendMenu(chat, lines.join('\n'), items, [
+    lines.push('')
+    lines.push('点击仓库会预填 /changes 路径，再点发送；b 返回，x 取消。')
+    await this.sendMenu(chat, lines.join('\n'), [], [
       { label: '返回', data: 'b' },
       { label: '取消', data: 'x' },
-    ], { numbered: false })
+    ])
   }
 
   async handleRepoMenu(chat, text) {
@@ -1919,7 +2032,7 @@ class QQBridge {
       if (chat.approvals.length > 1) lines.push(`待审批请求：${chat.approvals.length} 个`)
       lines.push('回复 /y 允许一次，/n 拒绝。')
       const options = {}
-      if (this.options.markdown && this.options.buttons) {
+      if (this.options.buttons) {
         options.markdown = true
         options.keyboard = this.keyboard([], [
           { label: '✅ 允许一次', data: '/y', style: 1 },
@@ -2009,11 +2122,8 @@ class QQBridge {
   }
 
   async sendMenu(chat, text, items, controls = [], options = {}) {
-    const sendOptions = {}
-    if (this.options.markdown && this.options.buttons) {
-      sendOptions.markdown = true
-      sendOptions.keyboard = this.keyboard(items, controls, options)
-    }
+    const sendOptions = { markdown: true }
+    if (this.options.buttons) sendOptions.keyboard = this.keyboard(items, controls, options)
     await this.send(chat, text, sendOptions)
   }
 
@@ -2061,7 +2171,7 @@ class QQBridge {
     const canPassive = inbound !== undefined
       && now - inbound.at < inbound.windowMs
       && inbound.replies < PASSIVE_REPLY_LIMIT
-    const wantsMarkdown = options.markdown === true && this.options.markdown === true
+    const wantsMarkdown = options.markdown === true
 
     if (canPassive) {
       if (wantsMarkdown) {

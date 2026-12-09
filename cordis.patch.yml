@@ -13,7 +13,6 @@
         approvalTimeoutMs: 600000
         autoApprove: false
         allowActiveMessages: true
-        markdown: true
         buttons: true
         menus: true
         bottomMenu: true

@@ -102,10 +102,12 @@ test('menu flow lists workspace, session, then prompts the chosen session', asyn
   assert.match(sent.at(-1).text, /misc/)
   assert.equal(chat.menu.mode, 'workspaces')
   assert.equal(sent.at(-1).markdown, true)
-  const workspaceRows = sent.at(-1).options.keyboard.content.rows
-  assert.equal(workspaceRows[0].buttons[0].action.data, '1')
-  assert.match(workspaceRows[0].buttons[0].render_data.label, /^1\. /)
-  assert.equal(workspaceRows.at(-1).buttons[0].render_data.style, 0)
+  assert.match(sent.at(-1).text, /qqbot-cmd-input/)
+  assert.match(sent.at(-1).text, /\/workspace misc/)
+  const workspaceControls = sent.at(-1).options.keyboard.content.rows
+    .flatMap((row) => row.buttons)
+  assert.equal(workspaceControls[0].action.data, '/workspace')
+  assert.equal(workspaceControls[0].render_data.label, '刷新')
 
   await bridge.handleMessage(chat, '1')
   assert.match(sent.at(-1).text, /修登录/)
@@ -157,23 +159,6 @@ test('assistant output is buffered and sent on turn/end', async () => {
   assert.match(sent.at(-1).text, /第一条/)
   assert.match(sent.at(-1).text, /第二条/)
   assert.equal(sent.at(-1).markdown, true)
-})
-
-test('markdown output can be disabled by config', async () => {
-  const harness = createHarness({ config: { markdown: false } })
-  const { bridge, chat, sent } = harness
-  await bridge.handleMessage(chat, 'hi')
-  await bridge.handleMessage(chat, '1')
-  await bridge.handleMessage(chat, '1')
-  await bridge.handleMessage(chat, 'hi')
-  bridge.onSessionEvent({ id: 's1' }, {
-    type: 'assistant/message',
-    data: { message: { content: [{ type: 'text', text: '纯文本回复' }] } },
-  })
-  bridge.onSessionEvent({ id: 's1' }, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
-  await chat.sendChain
-  assert.match(sent.at(-1).text, /纯文本回复/)
-  assert.equal(sent.at(-1).markdown, false)
 })
 
 test('markdown send failure falls back to plain text', async () => {
@@ -394,8 +379,10 @@ test('model command lists and switches the current model', async () => {
   assert.equal(chat.menu.mode, 'models')
   assert.match(sent.at(-1).text, /当前模型：m/)
   assert.match(sent.at(-1).text, /Model M2/)
+  assert.match(sent.at(-1).text, /qqbot-cmd-input/)
+  assert.match(sent.at(-1).text, /\/model p\/m2/)
 
-  await bridge.handleMessage(chat, '2')
+  await bridge.handleMessage(chat, '/model p/m2')
   assert.equal(selected.provider, 'p')
   assert.equal(selected.model, 'm2')
   assert.match(sent.at(-1).text, /已切换模型为 m2/)
@@ -451,11 +438,27 @@ test('sessions command lists sessions across workspaces and switches workspace',
   assert.equal(chat.menu.mode, 'all-sessions')
   assert.match(sent.at(-1).text, /跨区会话/)
   assert.match(sent.at(-1).text, /fn-music/)
+  assert.match(sent.at(-1).text, /qqbot-cmd-input/)
+  assert.match(sent.at(-1).text, /\/use 1/)
 
   await bridge.handleMessage(chat, '1')
   assert.equal(chat.workspaceId, 'w2')
   assert.equal(chat.sessionId, 's3')
   assert.match(sent.at(-1).text, /已进入会话「跨区会话」/)
+})
+
+test('/use keeps using the last session list after entering a session', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent } = harness
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  assert.match(sent.at(-1).text, /qqbot-cmd-input/)
+  assert.match(sent.at(-1).text, /\/use 1/)
+  await bridge.handleMessage(chat, '/use 1')
+  assert.equal(chat.sessionId, 's1')
+  await bridge.handleMessage(chat, '/use 2')
+  assert.equal(chat.sessionId, 's2')
+  assert.equal(chat.menu.mode, 'idle')
 })
 
 test('new session reuses the selected workspace', async () => {
@@ -572,6 +575,8 @@ test('changes offers a selector when the workspace has multiple repositories', a
   assert.equal(chat.menu.mode, 'repos')
   assert.match(sent.at(-1).text, /a/)
   assert.match(sent.at(-1).text, /b/)
+  assert.match(sent.at(-1).text, /qqbot-cmd-input/)
+  assert.match(sent.at(-1).text, /\/changes b/)
   await bridge.handleMessage(chat, '2')
   assert.match(sent.at(-1).text, /b\/index\.js|index\.js/)
   assert.equal(chat.menu.mode, 'changes')
@@ -795,13 +800,11 @@ test('normalizeConfig falls back to defaults and environment secret', () => {
   assert.equal(options.maxMenuItems, 8)
   assert.equal(options.environment, 'production')
   assert.equal(options.autoApprove, false)
-  assert.equal(options.markdown, true)
   assert.equal(options.buttons, true)
   assert.equal(options.menus, true)
   assert.equal(options.statusLine, true)
   assert.equal(options.bottomMenu, true)
   assert.equal(options.commandPanel, true)
-  assert.equal(normalizeConfig({ appId: 'a', markdown: false }).markdown, false)
   assert.equal(normalizeConfig({ appId: 'a', buttons: false }).buttons, false)
   assert.equal(normalizeConfig({ appId: 'a', menus: false }).menus, false)
   assert.equal(normalizeConfig({ appId: 'a', statusLine: false }).statusLine, false)
@@ -874,11 +877,13 @@ test('slash-prefixed Chinese quick commands are recognized', async () => {
   assert.match(sent.at(-1).text, /DSH QQ 桥使用说明/)
 })
 
-test('the /workspace alias lists workspaces', async () => {
+test('the /workspace alias lists workspaces and accepts a name', async () => {
   const harness = createHarness()
   const { bridge, chat, sent } = harness
   await bridge.handleMessage(chat, '/workspace')
   assert.match(sent.at(-1).text, /选择工作区/)
+  await bridge.handleMessage(chat, '/workspace misc')
+  assert.match(sent.at(-1).text, /的会话/)
 })
 
 test('auto menu setup can skip the bottom menu or the command panels', async () => {
