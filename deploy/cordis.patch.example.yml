@@ -9,7 +9,6 @@
     allowedOpenids: []              # 首次可留空，/whoami 后填入
     allowedGroupOpenids: []         # 群聊先留空，拿到 group_openid 后填入
     agentPreset: ''
-    maxMenuItems: 8
     maxReplyChars: 2000
     approvalTimeoutMs: 600000
     autoApprove: false

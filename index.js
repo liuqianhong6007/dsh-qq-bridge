@@ -237,7 +237,6 @@ function normalizeConfig(raw) {
     allowedOpenids: stringList(source.allowedOpenids),
     allowedGroupOpenids: stringList(source.allowedGroupOpenids),
     agentPreset: asString(source.agentPreset),
-    maxMenuItems: clampInt(source.maxMenuItems, 3, 20, 8),
     maxReplyChars: clampInt(source.maxReplyChars, 200, 2000, 2000),
     approvalTimeoutMs: clampInt(source.approvalTimeoutMs, 30000, 1800000, 600000),
     autoApprove: source.autoApprove === true,
@@ -852,7 +851,7 @@ class QQBridge {
       await this.send(chat, '没有可用的模型。')
       return
     }
-    const shown = choices.slice(0, 20)
+    const shown = choices
     chat.modelChoices = shown
     chat.menu = { mode: 'models', workspaceIds: [], sessionIds: [] }
     if (chat.model === undefined && catalog?.default?.provider && catalog?.default?.model) {
@@ -864,9 +863,6 @@ class QQBridge {
       const text = `${choice.provider}/${choice.model}`
       lines.push(`<qqbot-cmd-input text="/model ${escapeCmdInput(text)}" show="${escapeCmdInput(label)}" reference="false"/>`)
     })
-    if (choices.length > shown.length) {
-      lines.push(`（共 ${choices.length} 个，仅显示前 ${shown.length} 个）`)
-    }
     lines.push('', '点击模型会预填 /model provider/model，再点发送；b 返回；x 取消。')
     await this.sendMenu(chat, lines.join('\n'), [], [
       { label: '返回', data: 'b' },
@@ -985,7 +981,7 @@ class QQBridge {
       await this.send(chat, '当前 DSH 还没有工作区。请先在桌面端添加工作区，然后回复 /workspace（工作区）重试。')
       return
     }
-    const shown = workspaces.slice(0, 20)
+    const shown = workspaces
     chat.menu = {
       mode: 'workspaces',
       workspaceIds: shown.map((workspace) => workspace.id),
@@ -998,9 +994,6 @@ class QQBridge {
       const label = `📁 ${title}${path ? ` · ${path}` : ''}`
       lines.push(`<qqbot-cmd-input text="/workspace ${escapeCmdInput(workspace.title || path)}" show="${escapeCmdInput(label)}" reference="false"/>`)
     })
-    if (workspaces.length > shown.length) {
-      lines.push(`（共 ${workspaces.length} 个工作区，仅显示前 ${shown.length} 个）`)
-    }
     lines.push('', '点击工作区会预填 /workspace 名称，再点发送；也可以回复序号。')
     await this.sendMenu(chat, lines.join('\n'), [], [
       { label: '刷新', data: '/workspace' },
@@ -1085,7 +1078,7 @@ class QQBridge {
       await this.send(chat, '没有可进入的会话。')
       return
     }
-    const shown = choices.slice(0, 20)
+    const shown = choices
     const groups = new Map()
     for (const entry of shown) {
       const id = String(entry.workspace.id)
@@ -1122,9 +1115,6 @@ class QQBridge {
       '',
       ...groupedLines,
     ]
-    if (choices.length > shown.length) {
-      lines.push(`（共 ${choices.length} 个，仅显示前 ${shown.length} 个）`)
-    }
     lines.push('点击会话会预填 /use 序号，再点发送；b 返回，x 取消。')
     await this.sendMenu(chat, lines.join('\n'), [], [
       { label: '返回', data: 'b' },
@@ -1182,7 +1172,7 @@ class QQBridge {
       .filter((item) => !archived.has(String(item.sessionId)))
       .filter((item) => item.origin !== 'subagent')
       .sort((left, right) => (right.updatedAt ?? 0) - (left.updatedAt ?? 0))
-    const shown = sessions.slice(0, 20)
+    const shown = sessions
     chat.menu = {
       mode: 'sessions',
       workspaceIds: [],
@@ -1201,9 +1191,6 @@ class QQBridge {
         const label = `💬 ${truncate(sessionLabel(item), 40)}${time ? ` · ${time}` : ''}${running}`
         lines.push(`<qqbot-cmd-input text="/use ${index + 1}" show="${escapeCmdInput(label)}" reference="false"/>`)
       })
-      if (sessions.length > shown.length) {
-        lines.push(`（共 ${sessions.length} 个会话，仅显示前 ${shown.length} 个）`)
-      }
     }
     lines.push('')
     lines.push('点击会话会预填 /use 序号，再点发送；0 新建会话；b 返回工作区列表。')
@@ -1453,13 +1440,12 @@ class QQBridge {
   async showRepoSelector(chat, workspace, repos) {
     chat.repoChoices = repos
     chat.menu = { mode: 'repos', workspaceIds: [], sessionIds: [] }
-    const shown = repos.slice(0, 20)
+    const shown = repos
     const lines = [`📂 工作区「${workspace.title}」找到 ${repos.length} 个 git 仓库：`, '']
     shown.forEach((repo) => {
       const relative = nodePath.relative(workspace.path, repo.path) || repo.name
       lines.push(`<qqbot-cmd-input text="/changes ${escapeCmdInput(relative)}" show="${escapeCmdInput(`📁 ${relative}`)}" reference="false"/>`)
     })
-    if (repos.length > shown.length) lines.push(`（共 ${repos.length} 个，仅显示前 ${shown.length} 个）`)
     lines.push('')
     lines.push('点击仓库会预填 /changes 路径，再点发送；b 返回，x 取消。')
     await this.sendMenu(chat, lines.join('\n'), [], [
@@ -1636,15 +1622,14 @@ class QQBridge {
     chat.changeContext = { target, label }
     chat.changeArg = raw
     chat.menu = { mode: 'changes', workspaceIds: [], sessionIds: [] }
-    const visible = choices.slice(0, 40)
-    const tree = treeLines.slice(0, 80).join('\n')
+    const visible = choices
+    const tree = treeLines.join('\n')
     const body = [
       `📂 「${label}」变更（${choices.length} 个文件）：`,
       '```',
       ...(branch ? [branch] : []),
       tree,
       '```',
-      choices.length > visible.length ? `（仅显示前 ${visible.length} 个文件）` : '',
       '回复文件序号查看差异；b 返回，x 取消。',
     ].filter((line) => line.length > 0).join('\n')
     const items = visible.slice(0, 8).map((file, index) => ({

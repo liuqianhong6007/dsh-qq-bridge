@@ -461,6 +461,25 @@ test('/use keeps using the last session list after entering a session', async ()
   assert.equal(chat.menu.mode, 'idle')
 })
 
+test('workspace session list no longer truncates entries', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent, workspace, ctx } = harness
+  const items = Array.from({ length: 25 }, (_, index) => ({
+    sessionId: `s${index + 1}`,
+    updatedAt: Date.parse('2026-12-01T00:00:00+08:00') - index * 60_000,
+    running: false,
+    blank: false,
+    projections: { values: { title: `会话 ${index + 1}` } },
+  }))
+  workspace.sessionIds = items.map((item) => item.sessionId)
+  ctx.sessionController.list = async () => ({ items })
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  const text = sent.at(-1).text
+  assert.match(text, /会话 25/)
+  assert.doesNotMatch(text, /仅显示前/)
+})
+
 test('new session reuses the selected workspace', async () => {
   const harness = createHarness()
   const { bridge, chat, sent } = harness
@@ -797,7 +816,6 @@ test('normalizeConfig falls back to defaults and environment secret', () => {
   assert.equal(options.diffColors, true)
   assert.equal(options.maxReplyChars, 2000)
   assert.equal(options.clientSecret, 'from-env')
-  assert.equal(options.maxMenuItems, 8)
   assert.equal(options.environment, 'production')
   assert.equal(options.autoApprove, false)
   assert.equal(options.buttons, true)

@@ -8,7 +8,6 @@
         allowedOpenids: []
         allowedGroupOpenids: []
         agentPreset: ''
-        maxMenuItems: 8
         maxReplyChars: 2000
         approvalTimeoutMs: 600000
         autoApprove: false

@@ -41,7 +41,6 @@ node scripts/check-gateway.mjs <AppID> <ClientSecret>
       - '你的 user openid'
     allowedGroupOpenids: []
     agentPreset: ''                # 可选，如 standard / ptc
-    maxMenuItems: 8
     maxReplyChars: 2000
     approvalTimeoutMs: 600000
     autoApprove: false
@@ -110,7 +109,7 @@ node scripts/check-gateway.mjs <AppID> <ClientSecret>
 
 面板/快捷指令的标签是中文，命令提示写成 `/command（中文）`，两者可对照；面板描述里也带英文命令。
 
-会话列表的更新时间会显示为「5分钟」「2小时」「3天」「1个月」这类相对时间。底部菜单/面板的「会话」会把所有工作区的会话按工作区分组，会话名渲染成可点击的 `qqbot-cmd-input`：点击后预填 `/use 序号`，再点发送即可进入；底部只保留「返回 / 取消」按钮，最多展示 20 个。
+会话列表的更新时间会显示为「5分钟」「2小时」「3天」「1个月」这类相对时间。底部菜单/面板的「会话」会把所有工作区的会话按工作区分组，会话名渲染成可点击的 `qqbot-cmd-input`：点击后预填 `/use 序号`，再点发送即可进入；底部只保留「返回 / 取消」按钮；不再截断列表条目（超长内容仍受 QQ 消息分片限制）。
 
 菜单状态下直接回复序号即可：工作区菜单回复序号进入工作区；底部菜单/面板的「会话」会列出所有工作区中未归档的普通会话（归档/子智能体会话不显示），选中后自动切换工作区；`/list` 仍只列当前工作区；工作区命令为 `/workspace`，`0` 新建会话，`b` 返回工作区列表。
 
