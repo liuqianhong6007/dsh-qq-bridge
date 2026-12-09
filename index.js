@@ -39,7 +39,7 @@ const HELP_TEXT = [
   '/list（列表）         查看当前工作区会话',
   '/new（新建）          在当前工作区新建会话',
   '/newworkspace（新建工作区） <名称或绝对路径>  新建并进入工作区（仅私聊）',
-  '/use（进入） N        进入第 N 个会话',
+  '/use（进入） <会话ID>  进入指定会话',
   '/status（状态）       查看当前会话状态',
   '/changes（变更）      文件树 + 序号查看单个文件差异',
   '/model（模型）        查看/切换当前模型',
@@ -198,6 +198,11 @@ function splitDiffPages(text, limit) {
   return pages.length > 0 ? pages : ['']
 }
 
+function sessionShortId(sessionId) {
+  const text = String(sessionId ?? '')
+  return text.length > 12 ? text.slice(-8) : text
+}
+
 function escapeCmdInput(value) {
   return String(value ?? '')
     .replace(/&/g, '&amp;')
@@ -333,8 +338,6 @@ class QQBridge {
         modelChoices: [],
         allSessionChoices: [],
         repoChoices: [],
-        lastSessionIds: [],
-        lastSessionWorkspaceIds: [],
         changeParent: undefined,
         changeFiles: [],
         changeContext: undefined,
@@ -564,11 +567,11 @@ class QQBridge {
       return true
     }
     if (firstWord === '/use' || firstWord === '/resume') {
-      const index = parseIndex(rest, chat.lastSessionIds.length)
-      if (index === undefined) {
-        await this.send(chat, '用法：/use（进入）序号（先用 /list（列表）或 /sessions 查看序号）')
+      const ref = rest.trim()
+      if (ref.length === 0) {
+        await this.send(chat, '用法：/use <会话ID>（先用 /list 或 /sessions 查看）')
       } else {
-        await this.selectSession(chat, index, chat.lastSessionIds, chat.lastSessionWorkspaceIds)
+        await this.selectSessionByRef(chat, ref)
       }
       return true
     }
@@ -1098,7 +1101,7 @@ class QQBridge {
         const time = formatRelativeTime(entry.item.updatedAt)
         const suffix = `${entry.item.running === true ? ' ▶' : ''}${time ? ` · ${time}` : ''}`
         const label = `💬 ${truncate(sessionLabel(entry.item), 40)}${suffix}`
-        groupedLines.push(`<qqbot-cmd-input text="/use ${number}" show="${escapeCmdInput(label)}" reference="false"/>`)
+        groupedLines.push(`<qqbot-cmd-input text="/use ${sessionShortId(entry.item.sessionId)}" show="${escapeCmdInput(label)}" reference="false"/>`)
       })
       if (groupIndex < grouped.length - 1) groupedLines.push('')
     })
@@ -1108,14 +1111,12 @@ class QQBridge {
       workspaceIds: [],
       sessionIds: ordered.map((entry) => String(entry.item.sessionId)),
     }
-    chat.lastSessionIds = ordered.map((entry) => String(entry.item.sessionId))
-    chat.lastSessionWorkspaceIds = ordered.map((entry) => entry.workspace.id)
     const lines = [
       `📂 所有工作区的会话（${ordered.length} 个，${grouped.length} 个工作区）：`,
       '',
       ...groupedLines,
     ]
-    lines.push('点击会话会预填 /use 序号，再点发送；b 返回，x 取消。')
+    lines.push('点击会话会预填 /use 会话ID，再点发送；b 返回，x 取消。')
     await this.sendMenu(chat, lines.join('\n'), [], [
       { label: '返回', data: 'b' },
       { label: '取消', data: 'x' },
@@ -1178,8 +1179,6 @@ class QQBridge {
       workspaceIds: [],
       sessionIds: shown.map((item) => String(item.sessionId)),
     }
-    chat.lastSessionIds = shown.map((item) => String(item.sessionId))
-    chat.lastSessionWorkspaceIds = shown.map(() => workspace.id)
 
     const lines = [`**📁 ${truncate(workspace.title, 40)}** 的会话：`, '']
     if (shown.length === 0) {
@@ -1189,11 +1188,11 @@ class QQBridge {
         const running = item.running === true ? ' ▶' : ''
         const time = formatRelativeTime(item.updatedAt)
         const label = `💬 ${truncate(sessionLabel(item), 40)}${time ? ` · ${time}` : ''}${running}`
-        lines.push(`<qqbot-cmd-input text="/use ${index + 1}" show="${escapeCmdInput(label)}" reference="false"/>`)
+        lines.push(`<qqbot-cmd-input text="/use ${sessionShortId(item.sessionId)}" show="${escapeCmdInput(label)}" reference="false"/>`)
       })
     }
     lines.push('')
-    lines.push('点击会话会预填 /use 序号，再点发送；0 新建会话；b 返回工作区列表。')
+    lines.push('点击会话会预填 /use 会话ID，再点发送；0 新建会话；b 返回工作区列表。')
     await this.sendMenu(chat, lines.join('\n'), [], [
       { label: '＋ 新建会话', data: '0' },
       { label: '↩ 返回工作区', data: 'b' },
@@ -1295,6 +1294,54 @@ class QQBridge {
       await this.send(chat, '该序号无效，请回复 /list 或 /sessions 重新查看。')
       return
     }
+    await this.selectSessionById(chat, sessionId, workspaceIds[index])
+  }
+
+  workspaceForSession(sessionId) {
+    for (const workspace of this.ctx.workspaceRegistry.list()) {
+      if ((workspace.sessionIds ?? []).some((id) => String(id) === String(sessionId))) {
+        return workspace
+      }
+    }
+    return undefined
+  }
+
+  async selectSessionByRef(chat, ref) {
+    let items = []
+    try {
+      const value = await this.ctx.sessionController.list({}, AbortSignal.timeout(20_000))
+      items = Array.isArray(value?.items) ? value.items : []
+    } catch (error) {
+      await this.send(chat, `读取会话失败：${truncate(errorMessage(error), 300)}`)
+      return
+    }
+    const archived = new Set((this.ctx.workspaceRegistry.archivedSessionIds ?? []).map(String))
+    const query = String(ref).trim().toLowerCase()
+    const matches = items.filter((item) => {
+      const id = String(item.sessionId)
+      if (archived.has(id) || item.origin === 'subagent') return false
+      if (id.toLowerCase() === query) return true
+      return id.toLowerCase().endsWith(query)
+    })
+    if (matches.length === 0) {
+      await this.send(chat, `没有找到会话「${truncate(ref, 40)}」；发送 /list 或 /sessions 查看列表。`)
+      return
+    }
+    if (matches.length > 1) {
+      const names = matches.slice(0, 10).map((item) => `- ${sessionShortId(item.sessionId)}`)
+      await this.send(chat, ['匹配到多个会话：', ...names, '请用更完整的会话ID。'].join('\n'))
+      return
+    }
+    const item = matches[0]
+    const workspace = this.workspaceForSession(item.sessionId)
+    await this.selectSessionById(chat, item.sessionId, workspace?.id)
+  }
+
+  async selectSessionById(chat, sessionId, workspaceId) {
+    if (sessionId === undefined) {
+      await this.send(chat, '该会话无效，请重新查看列表。')
+      return
+    }
     const archived = new Set((this.ctx.workspaceRegistry.archivedSessionIds ?? []).map(String))
     if (archived.has(String(sessionId))) {
       await this.send(chat, '该会话已归档，无法进入。')
@@ -1313,13 +1360,12 @@ class QQBridge {
       await this.send(chat, '该会话不存在或已被归档，请重新查看列表。')
       return
     }
-    const workspaceId = workspaceIds[index]
-    if (workspaceId !== undefined) {
-      const workspace = this.ctx.workspaceRegistry.get(workspaceId)
-      if (workspace !== undefined) {
-        chat.workspaceId = workspace.id
-        chat.workspaceTitle = workspace.title
-      }
+    const workspace = workspaceId !== undefined
+      ? this.ctx.workspaceRegistry.get(workspaceId)
+      : this.workspaceForSession(sessionId)
+    if (workspace !== undefined) {
+      chat.workspaceId = workspace.id
+      chat.workspaceTitle = workspace.title
     }
     this.bindSession(chat, sessionId, title)
     chat.menu = { mode: 'idle', workspaceIds: [], sessionIds: [] }

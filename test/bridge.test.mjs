@@ -439,7 +439,7 @@ test('sessions command lists sessions across workspaces and switches workspace',
   assert.match(sent.at(-1).text, /跨区会话/)
   assert.match(sent.at(-1).text, /fn-music/)
   assert.match(sent.at(-1).text, /qqbot-cmd-input/)
-  assert.match(sent.at(-1).text, /\/use 1/)
+  assert.match(sent.at(-1).text, /\/use s1/)
 
   await bridge.handleMessage(chat, '1')
   assert.equal(chat.workspaceId, 'w2')
@@ -447,16 +447,16 @@ test('sessions command lists sessions across workspaces and switches workspace',
   assert.match(sent.at(-1).text, /已进入会话「跨区会话」/)
 })
 
-test('/use keeps using the last session list after entering a session', async () => {
+test('/use resolves session IDs after entering a session', async () => {
   const harness = createHarness()
   const { bridge, chat, sent } = harness
   await bridge.handleMessage(chat, 'hi')
   await bridge.handleMessage(chat, '1')
   assert.match(sent.at(-1).text, /qqbot-cmd-input/)
-  assert.match(sent.at(-1).text, /\/use 1/)
-  await bridge.handleMessage(chat, '/use 1')
+  assert.match(sent.at(-1).text, /\/use s1/)
+  await bridge.handleMessage(chat, '/use s1')
   assert.equal(chat.sessionId, 's1')
-  await bridge.handleMessage(chat, '/use 2')
+  await bridge.handleMessage(chat, '/use s2')
   assert.equal(chat.sessionId, 's2')
   assert.equal(chat.menu.mode, 'idle')
 })
