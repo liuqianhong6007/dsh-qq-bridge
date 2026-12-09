@@ -94,7 +94,7 @@ node scripts/check-gateway.mjs <AppID> <ClientSecret>
 | `/list`（列表） | 列出当前工作区会话；会话名可点击预填 `/use 会话ID` |
 | `/sessions`（会话） | 列出所有工作区的会话，选中后自动切换工作区 |
 | `/new`（新建） | 在当前工作区新建会话 |
-| `/newworkspace`（新建工作区） | 打开目录浏览器（仅私聊）：序号进入子目录，`u` 上一级，`s` 选择当前目录，`n` 新建子目录，`x` 取消 |
+| `/newworkspace`（新建工作区） | 打开可点击的目录浏览器（仅私聊）：点击目录进入，`u` 上一级，`s` 选择当前目录，`n` 新建子目录，`x` 取消 |
 | `/newworkspace <名称>` | 在 `workspaceRoot` 下新建并进入工作区（目录不存在时自动创建，仅私聊） |
 | `/newworkspace <根目录内绝对路径>` | 在 `workspaceRoot` 之内的指定路径新建并进入工作区 |
 | `/use`（进入） | `/use <会话ID>`，进入指定会话 |

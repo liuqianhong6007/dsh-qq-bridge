@@ -997,6 +997,8 @@ test('the new-workspace quick command opens the directory browser', async () => 
     await bridge.handleMessage(chat, '/新建工作区')
     assert.equal(chat.menu.mode, 'browse')
     assert.match(sent.at(-1).text, /根目录：/)
+    assert.match(sent.at(-1).text, /qqbot-cmd-input/)
+    assert.match(sent.at(-1).text, /\/browse /)
     assert.match(sent.at(-1).text, /existing/)
   } finally {
     await fsp.rm(root, { recursive: true, force: true })

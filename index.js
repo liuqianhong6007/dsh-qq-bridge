@@ -566,6 +566,10 @@ class QQBridge {
       await this.createWorkspace(chat, rest)
       return true
     }
+    if (firstWord === '/browse') {
+      await this.browseDirectory(chat, rest)
+      return true
+    }
     if (firstWord === '/use' || firstWord === '/resume') {
       const ref = rest.trim()
       if (ref.length === 0) {
@@ -646,7 +650,7 @@ class QQBridge {
       const dirs = entries
         .filter((entry) => entry.isDirectory() && !entry.name.startsWith('.'))
         .sort((left, right) => left.name.localeCompare(right.name))
-      const shown = dirs.slice(0, 8)
+      const shown = dirs
       chat.browse = {
         path: canonicalPath,
         root: canonicalRoot,
@@ -676,20 +680,18 @@ class QQBridge {
     if (browse.entries.length === 0) {
       lines.push('（当前目录没有可进入的子目录）')
     } else {
-      browse.entries.forEach((entry, index) => lines.push(`${index + 1}. ${truncate(entry.name, 30)}`))
-      if (browse.total > browse.entries.length) {
-        lines.push(`（共 ${browse.total} 个子目录，仅显示前 ${browse.entries.length} 个）`)
-      }
+      browse.entries.forEach((entry) => {
+        lines.push(`<qqbot-cmd-input text="/browse ${escapeCmdInput(entry.name)}" show="${escapeCmdInput(`📂 ${truncate(entry.name, 30)}/`)}" reference="false"/>`)
+      })
     }
-    lines.push('回复序号进入；u 上一级；s 选择当前目录；n 新建子目录；x 取消')
-    const items = browse.entries.map((entry, index) => ({ label: entry.name, data: String(index + 1) }))
+    lines.push('', '点击目录进入；u 上一级；s 选择当前目录；n 新建子目录；x 取消')
     const controls = [
       { label: '上一级', data: 'u' },
       { label: '选择当前', data: 's', style: 1 },
       { label: '新建子目录', data: 'n', style: 1 },
       { label: '取消', data: 'x' },
     ]
-    await this.sendMenu(chat, lines.join('\n'), items, controls)
+    await this.sendMenu(chat, lines.join('\n'), [], controls)
   }
 
   async handleBrowse(chat, text) {
@@ -750,7 +752,43 @@ class QQBridge {
       await this.startWorkspaceBrowser(chat, browse.entries[index].path)
       return
     }
-    await this.send(chat, '请回复目录序号，或 u 上一级 / s 选择当前 / n 新建子目录 / x 取消。')
+    await this.send(chat, '请点击目录，或 u 上一级 / s 选择当前 / n 新建子目录 / x 取消。')
+  }
+
+  async browseDirectory(chat, ref) {
+    if (!this.options.workspaceCreate) {
+      await this.send(chat, '新建工作区功能已在配置中关闭（workspaceCreate: false）。')
+      return
+    }
+    if (chat.scope.kind === 'group') {
+      await this.send(chat, '出于安全考虑，新建工作区只能在私聊里操作。')
+      return
+    }
+    const root = this.options.workspaceRoot
+    try {
+      await fsp.mkdir(root, { recursive: true })
+      const canonicalRoot = await fsp.realpath(root)
+      const base = chat.browse?.path ?? canonicalRoot
+      const target = nodePath.resolve(base, ref.trim() || '.')
+      let canonical
+      try {
+        canonical = await fsp.realpath(target)
+      } catch {
+        canonical = target
+      }
+      if (!isInsideDirectory(canonicalRoot, canonical)) {
+        await this.send(chat, `只能在 ${root} 内浏览目录。`)
+        return
+      }
+      const stat = await fsp.stat(canonical)
+      if (!stat.isDirectory()) {
+        await this.send(chat, '该路径不是目录。')
+        return
+      }
+      await this.startWorkspaceBrowser(chat, canonical)
+    } catch (error) {
+      await this.send(chat, `打开目录失败：${truncate(errorMessage(error), 300)}`)
+    }
   }
 
   async createWorkspace(chat, rawPath) {
