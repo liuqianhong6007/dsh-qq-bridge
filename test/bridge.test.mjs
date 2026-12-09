@@ -517,7 +517,7 @@ test('changes command lists the current workspace status', async () => {
   await bridge.handleMessage(chat, '/changes')
   const text = sent.at(-1).text
   assert.match(text, /「misc」变更/)
-  assert.match(text, /## main\.\.\.origin\/main/)
+  assert.match(text, /分支：main\.\.\.origin\/main/)
   assert.match(text, /index\.js/)
   assert.match(text, /new\.js/)
 })
@@ -533,12 +533,14 @@ test('changes menu shows the selected file diff', async () => {
   await bridge.handleMessage(chat, 'hi')
   await bridge.handleMessage(chat, '1')
   await bridge.handleMessage(chat, '/changes')
+  assert.match(sent.at(-1).text, /qqbot-cmd-input/)
+  assert.match(sent.at(-1).text, /\/diff util\.js/)
   const labels = sent.at(-1).options.keyboard.content.rows
     .flatMap((row) => row.buttons)
     .map((button) => button.render_data.label)
-  assert.deepEqual(labels.slice(0, 2), ['1', '2'])
+  assert.deepEqual(labels, ['返回', '取消'])
   const before = sent.length
-  await bridge.handleMessage(chat, '2')
+  await bridge.handleMessage(chat, '/diff util.js')
   const diff = sent.slice(before).find((message) => (
     message.text.includes('util.js') && message.text.includes('+新增一行')
   ))

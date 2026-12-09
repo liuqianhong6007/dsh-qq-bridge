@@ -583,6 +583,10 @@ class QQBridge {
       await this.showStatus(chat)
       return true
     }
+    if (firstWord === '/diff' && rest.trim().length > 0) {
+      await this.showFileDiffByRef(chat, rest)
+      return true
+    }
     if (firstWord === '/changes' || firstWord === '/diff' || lower === 'changes' || lower === 'diff'
       || bare === '变更' || bare === '文件变更') {
       await this.showChanges(chat, rest)
@@ -1678,52 +1682,37 @@ class QQBridge {
     }
     const treeLines = []
     const choices = []
-    const render = (node, prefix) => {
+    const render = (node, depth) => {
+      const indent = '  '.repeat(depth)
       const directories = [...node.dirs.entries()].sort(([left], [right]) => left.localeCompare(right))
-      const entries = [
-        ...directories.map(([name, child]) => ({ type: 'dir', name, child })),
-        ...node.files
-          .slice()
-          .sort((left, right) => left.name.localeCompare(right.name))
-          .map((file) => ({ type: 'file', name: file.name, file })),
-      ]
-      entries.forEach((entry, index) => {
-        const last = index === entries.length - 1
-        const connector = last ? '└─ ' : '├─ '
-        if (entry.type === 'dir') {
-          treeLines.push(`${prefix}${connector}${entry.name}/`)
-          render(entry.child, `${prefix}${last ? '   ' : '│  '}`)
-          return
-        }
-        const number = choices.length + 1
-        choices.push(entry.file)
-        treeLines.push(`${prefix}${connector}[${number}] ${entry.name}${entry.file.directory ? '/' : ''}`
-          + `  ${entry.file.repo ? '(git 仓库)' : entry.file.status}`)
-      })
+      for (const [name, child] of directories) {
+        treeLines.push(`${indent}- **📁 ${name}/**`)
+        render(child, depth + 1)
+      }
+      const files = node.files.slice().sort((left, right) => left.name.localeCompare(right.name))
+      for (const file of files) {
+        choices.push(file)
+        const label = `📄 ${file.name}${file.directory ? '/' : ''}  ${file.repo ? '(git 仓库)' : file.status}`
+        treeLines.push(`${indent}- <qqbot-cmd-input text="/diff ${escapeCmdInput(file.path)}" show="${escapeCmdInput(label)}" reference="false"/>`)
+      }
     }
-    render(root, '')
+    render(root, 0)
     chat.changeFiles = choices
     chat.changeContext = { target, label }
     chat.changeArg = raw
     chat.menu = { mode: 'changes', workspaceIds: [], sessionIds: [] }
-    const visible = choices
-    const tree = treeLines.join('\n')
     const body = [
       `📂 「${label}」变更（${choices.length} 个文件）：`,
-      '```',
-      ...(branch ? [branch] : []),
-      tree,
-      '```',
-      '回复文件序号查看差异；b 返回，x 取消。',
-    ].filter((line) => line.length > 0).join('\n')
-    const items = visible.slice(0, 8).map((file, index) => ({
-      label: String(index + 1),
-      data: String(index + 1),
-    }))
-    await this.sendMenu(chat, body, items, [
+      ...(branch ? [`分支：${branch.replace(/^##\s*/, '')}`] : []),
+      '',
+      ...treeLines,
+      '',
+      '点击文件查看 diff；b 返回，x 取消。',
+    ].join('\n')
+    await this.sendMenu(chat, body, [], [
       { label: '返回', data: 'b' },
       { label: '取消', data: 'x' },
-    ], { numbered: false })
+    ])
   }
 
   async handleChangesMenu(chat, text) {
@@ -1755,6 +1744,26 @@ class QQBridge {
       return
     }
     await this.showFileDiff(chat, chat.changeFiles[index])
+  }
+
+  async showFileDiffByRef(chat, ref) {
+    const context = chat.changeContext
+    if (context === undefined || !Array.isArray(chat.changeFiles) || chat.changeFiles.length === 0) {
+      await this.send(chat, '变更列表已失效，请重新执行 /changes。')
+      return
+    }
+    const query = String(ref).trim().replace(/^\.\//, '')
+    let file = chat.changeFiles.find((entry) => entry.path === query)
+    if (file === undefined) {
+      const absolute = nodePath.resolve(context.target, query)
+      const relative = nodePath.relative(context.target, absolute)
+      file = chat.changeFiles.find((entry) => entry.path === relative)
+    }
+    if (file === undefined) {
+      await this.send(chat, `当前变更列表里没有「${truncate(query, 80)}」；请重新执行 /changes。`)
+      return
+    }
+    await this.showFileDiff(chat, file)
   }
 
   async showFileDiff(chat, file) {
