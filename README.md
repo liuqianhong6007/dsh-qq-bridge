@@ -59,7 +59,7 @@ node scripts/check-gateway.mjs <AppID> <ClientSecret>
     historyHideLatestUser: true   # 最近消息里隐藏最新一条用户提问
     statusLine: true              # 仅助手回复开头显示当前工作区/会话
     modelInStatus: true           # 状态行附带当前模型
-    diffColors: true              # /changes 用 diff 代码块（+ 绿 / - 红）
+    diffColors: true              # /change 用 diff 代码块（+ 绿 / - 红）
     persistBindings: true         # 持久化 QQ ↔ DSH 会话绑定
     stateFile: ''                 # 留空使用 ~/.dsh/qq-bridge-state-<appId>.json
     verboseTools: false
@@ -75,7 +75,7 @@ node scripts/check-gateway.mjs <AppID> <ClientSecret>
 - `environment: sandbox` 会改用沙箱 API 与网关地址。
 - `buttons: true`（默认）会给工作区/会话菜单挂载 QQ 指令按钮（按钮点击等于发送对应序号或命令）；需要 Markdown 通道，平台不支持时自动退回纯文本菜单。按钮使用指令按钮，不依赖 `INTERACTION_CREATE` 回调。条目按钮每行 2 个并带与菜单一致的序号，底部单独一行放“新建 / 返回 / 刷新”等操作。
 - `menus: true`（默认）会在连接成功后自动创建/更新单聊底部自定义菜单，以及单聊/群聊指令面板；已存在且内容一致时跳过创建，平台不支持时只记录警告，不影响正常聊天。
-- `bottomMenu` 控制单聊底部自定义菜单，放最常用的「会话 / 工作区 / 变更 / 模型」；`commandPanel` 控制指令面板（它也是输入 `/` 时快捷指令和群聊面板的数据源），C2C 与群聊的指令面板名称使用英文命令：workspace/sessions/new/newworkspace/status/changes/model/help/end，描述用中文。工作区菜单的键盘不再放“新建工作区”，统一走面板快捷指令或 `/newworkspace`；退出会话也在面板里，或直接 `/end`。
+- `bottomMenu` 控制单聊底部自定义菜单，放最常用的「会话 / 工作区 / 变更 / 模型」；`commandPanel` 控制指令面板（它也是输入 `/` 时快捷指令和群聊面板的数据源），C2C 与群聊的指令面板名称使用英文命令：workspace/session/newsession/newworkspace/status/change/model/help/end，描述用中文。工作区菜单的键盘不再放“新建工作区”，统一走面板快捷指令或 `/newworkspace`；退出会话也在面板里，或直接 `/end`。
 - `workspaceCreate` 控制私聊里的 `/newworkspace`：不带参数时打开**目录浏览器**；只写名称时在 `workspaceRoot` 下创建；写绝对路径时必须位于 `workspaceRoot` 之内（含符号链接逃逸检查），否则拒绝。目录不存在时会递归创建，然后在 DSH 中注册并进入该工作区；群聊中被拒绝。`workspaceRoot` 支持 `~/...`，留空时默认 `~/projects`。
 - `instanceLock: true`（默认）会按 AppID 在 `lockDir`（默认 `~/.dsh/qq-bridge-locks`）下加本机锁，同一台机器重复启动同一个机器人会拒绝连接，死进程的锁会自动清理。它**不跨机器协调**；跨环境请为每个环境使用不同的机器人，或把 `lockDir` 指向共享文件系统（共享盘/同步盘不作为强保证）。
 - `historyMessages`（默认 4）会在选中现有会话时只读取最近 4 条 user/assistant 消息；不返回会话开头；只保留每轮最后一条助手回复；最新一条还没有助手回复的用户消息不会回放；过滤插件命令、`<system-reminder>` 和 `Time sampled...` 等运行时上下文行；历史消息不截断，始终按 Markdown 渲染；`historyInGroup` 默认 `false`，群聊不展示历史，避免把私聊上下文发到群里。
@@ -93,15 +93,15 @@ node scripts/check-gateway.mjs <AppID> <ClientSecret>
 | 命令 | 作用 |
 | --- | --- |
 | `/workspace`（工作区） | 列出可点击的工作区列表；也可用 `/workspace 名称/路径/ID` 直接切换 |
-| `/list`（列表） | 列出当前工作区会话；会话名可点击预填 `/use 会话ID` |
-| `/sessions`（会话） | 列出所有工作区的会话，选中后自动切换工作区 |
-| `/new`（新建） | 在当前工作区新建会话 |
+| `/cursession`（当前会话） | 列出当前工作区会话；会话名可点击预填 `/use 会话ID` |
+| `/session`（会话） | 列出所有工作区的会话，选中后自动切换工作区 |
+| `/newsession`（新建会话） | 先选择工作区再新建会话；也支持 `/newsession <工作区名称/路径/ID>` |
 | `/newworkspace`（新建工作区） | 打开可点击的目录浏览器（仅私聊）：点击目录进入，`u` 上一级，`s` 选择当前目录，`n` 新建子目录，`x` 取消 |
 | `/newworkspace <名称>` | 在 `workspaceRoot` 下新建并进入工作区（目录不存在时自动创建，仅私聊） |
 | `/newworkspace <根目录内绝对路径>` | 在 `workspaceRoot` 之内的指定路径新建并进入工作区 |
 | `/use`（进入） | `/use <会话ID>`，进入指定会话 |
 | `/status`（状态） | 查看当前工作区、会话、运行状态和模型 |
-| `/changes`（变更） | 以可点击文件树展示当前工作区的 git 变更；点击文件名预填 `/diff <路径>`，再点发送查看该文件的 diff；长 diff 会分页，页面底部有「上一页 / 下一页 / 返回」按钮，也可回复 n/p/b；文件树用 Markdown 嵌套列表；QQ 文本消息不渲染字体颜色（实测 LaTeX `\color`、HTML `<font>` 都无效），但 Markdown 的 `diff` 代码块在客户端会渲染成代码卡片，`+` 行绿色、`-` 行红色；去掉 diff 文件头，按 hunk 分节，上下文用 `-U2` 减少噪音；根目录不是仓库时递归识别子仓库（含软链接），只有一个直接展示，多个提供可点击的仓库选择器；未跟踪目录如果本身是 git 仓库，会在树里标为 `(git 仓库)`，选中后进入该仓库查看变更，按 `b` 可回到上一级仓库；也可用 `/changes <子目录>` 指定 |
+| `/change`（变更） | 以可点击文件树展示当前工作区的 git 变更；点击文件名预填 `/diff <路径>`，再点发送查看该文件的 diff；长 diff 会分页，页面底部有「上一页 / 下一页 / 返回」按钮，也可回复 n/p/b；文件树用 Markdown 嵌套列表；QQ 文本消息不渲染字体颜色（实测 LaTeX `\color`、HTML `<font>` 都无效），但 Markdown 的 `diff` 代码块在客户端会渲染成代码卡片，`+` 行绿色、`-` 行红色；去掉 diff 文件头，按 hunk 分节，上下文用 `-U2` 减少噪音；根目录不是仓库时递归识别子仓库（含软链接），只有一个直接展示，多个提供可点击的仓库选择器；未跟踪目录如果本身是 git 仓库，会在树里标为 `(git 仓库)`，选中后进入该仓库查看变更，按 `b` 可回到上一级仓库；也可用 `/change <子目录>` 指定 |
 | `/model`（模型） | 查看并切换当前会话模型；模型列表可点击预填，也支持 `/model provider/model`（或模型名） |
 | `/stop`（停止） | 请求停止当前回合 |
 | `/end`（退出） | 解除 QQ 侧的会话绑定 |
@@ -115,7 +115,7 @@ QQ ↔ DSH 会话绑定会持久化到 stateFile（权限 600），重启后自�
 
 会话列表的更新时间会显示为「5分钟」「2小时」「3天」「1个月」这类相对时间。底部菜单/面板的「会话」会把所有工作区的会话按工作区分组，会话名渲染成可点击的 `qqbot-cmd-input`：点击后预填 `/use 会话ID`，再点发送即可进入；底部只保留「返回 / 取消」按钮；不再截断列表条目（超长内容仍受 QQ 消息分片限制）。
 
-菜单状态下直接回复序号即可：工作区菜单回复序号进入工作区；底部菜单/面板的「会话」会列出所有工作区中未归档的普通会话（归档/子智能体会话不显示），选中后自动切换工作区；`/list` 仍只列当前工作区；工作区命令为 `/workspace`，`0` 新建会话，`b` 返回工作区列表。
+菜单状态下直接回复序号即可：工作区菜单回复序号进入工作区；底部菜单/面板的「会话」会列出所有工作区中未归档的普通会话（归档/子智能体会话不显示），选中后自动切换工作区；`/cursession` 仍只列当前工作区；工作区命令为 `/workspace`，`0` 新建会话，`b` 返回工作区列表。
 
 ## 工作原理与数据流
 

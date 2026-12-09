@@ -35,13 +35,13 @@ const MAX_SEND_PARTS = 5
 const HELP_TEXT = [
   'DSH QQ 桥使用说明',
   '/workspace（工作区）  切换工作区',
-  '/sessions（会话）     查看所有工作区的会话',
-  '/list（列表）         查看当前工作区会话',
-  '/new（新建）          在当前工作区新建会话',
+  '/session（会话）      查看所有工作区的会话',
+  '/cursession（当前会话）  查看当前工作区会话',
+  '/newsession（新建会话）  先选择工作区再新建会话',
   '/newworkspace（新建工作区） <名称或绝对路径>  新建并进入工作区（仅私聊）',
   '/use（进入） <会话ID>  进入指定会话',
   '/status（状态）       查看当前会话状态',
-  '/changes（变更）      文件树 + 序号查看单个文件差异',
+  '/change（变更）       查看文件变更树与单个文件差异',
   '/model（模型）        查看/切换当前模型',
   '/stop（停止）         停止当前回合',
   '/end（退出）          结束当前 QQ 会话绑定',
@@ -52,19 +52,19 @@ const HELP_TEXT = [
 ].join('\n')
 
 const QQ_MENU_ITEMS = [
-  { type: 'send_message', name: '会话', send_message: '/sessions' },
+  { type: 'send_message', name: '会话', send_message: '/session' },
   { type: 'send_message', name: '工作区', send_message: '/workspace' },
-  { type: 'send_message', name: '变更', send_message: '/changes' },
+  { type: 'send_message', name: '变更', send_message: '/change' },
   { type: 'send_message', name: '模型', send_message: '/model' },
 ]
 
 const QQ_PANEL_ITEMS = [
   { type: 'command', name: 'workspace', desc: '切换工作区' },
-  { type: 'command', name: 'sessions', desc: '所有工作区会话' },
-  { type: 'command', name: 'new', desc: '新建会话' },
+  { type: 'command', name: 'session', desc: '所有工作区会话' },
+  { type: 'command', name: 'newsession', desc: '新建会话' },
   { type: 'command', name: 'newworkspace', desc: '创建目录' },
   { type: 'command', name: 'status', desc: '会话状态' },
-  { type: 'command', name: 'changes', desc: '查看文件变更' },
+  { type: 'command', name: 'change', desc: '查看文件变更' },
   { type: 'command', name: 'model', desc: '切换模型' },
   { type: 'command', name: 'help', desc: '命令帮助' },
   { type: 'command', name: 'end', desc: '解除绑定' },
@@ -113,7 +113,7 @@ async function nearestExistingPath(target) {
 const INTERNAL_HISTORY_BLOCKS = /<(system-reminder|available_skills|environment_context|runtime-context|time-context)>[\s\S]*?<\/\1>/gi
 
 const BRIDGE_COMMANDS = new Set([
-  'workspace', 'list', 'sessions', 'new', 'use', 'resume',
+  'workspace', 'cursession', 'session', 'newsession', 'use', 'resume',
   'status', 'changes', 'diff', 'stop', 'end', 'help', 'whoami', 'newworkspace', 'addworkspace',
   'model', 'models',
   'y', 'yes', 'n', 'no',
@@ -585,6 +585,26 @@ class QQBridge {
         return
       }
 
+      if (chat.menu.mode === 'new-session') {
+        if (text === 'x' || text === 'X' || text === '取消' || text === 'b' || text === 'B' || text === '返回') {
+          chat.menu = { mode: 'idle', workspaceIds: [], sessionIds: [] }
+          await this.send(chat, '已取消新建会话。')
+          return
+        }
+        const index = parseIndex(text, chat.menu.workspaceIds.length)
+        if (index !== undefined) {
+          const workspace = this.ctx.workspaceRegistry.get(chat.menu.workspaceIds[index])
+          if (workspace === undefined) {
+            await this.send(chat, '该工作区已不存在，请重新 /new。')
+            return
+          }
+          await this.createSessionInWorkspace(chat, workspace)
+          return
+        }
+        await this.send(chat, '请选择工作区序号，或 x 取消。')
+        return
+      }
+
       if (chat.menu.mode === 'workspaces') {
         const index = parseIndex(text, chat.menu.workspaceIds.length)
         if (index !== undefined) {
@@ -597,7 +617,7 @@ class QQBridge {
 
       if (chat.menu.mode === 'sessions') {
         if (text === '0' || text === 'n' || text === 'N' || text === '新建' || text === '新会话') {
-          await this.createSession(chat)
+          await this.showNewSessionWorkspaces(chat)
           return
         }
         if (text === 'b' || text === 'B' || text === '返回') {
@@ -649,22 +669,19 @@ class QQBridge {
       await this.send(chat, who)
       return true
     }
-    if (firstWord === '/sessions' || lower === 'sessions' || bare === '会话') {
+    if (firstWord === '/session' || lower === 'session' || bare === '会话') {
       await this.showAllSessions(chat)
       return true
     }
-    if (firstWord === '/list' || lower === 'list' || bare === '会话列表' || bare === '列表') {
+    if (firstWord === '/cursession' || lower === 'cursession' || bare === '会话列表' || bare === '列表') {
       if (chat.workspaceId === undefined) await this.showWorkspaces(chat)
       else await this.showSessions(chat)
       return true
     }
-    if (firstWord === '/new' || lower === 'new'
+    if (firstWord === '/newsession' || lower === 'newsession'
       || bare === '新建' || bare === '新会话' || bare === '新建会话') {
-      if (chat.workspaceId === undefined) {
-        await this.showWorkspaces(chat, '请先选择工作区：')
-      } else {
-        await this.createSession(chat)
-      }
+      if (rest.length > 0) await this.createSessionByWorkspaceRef(chat, rest)
+      else await this.showNewSessionWorkspaces(chat)
       return true
     }
     if (firstWord === '/newworkspace' || firstWord === '/addworkspace'
@@ -679,7 +696,7 @@ class QQBridge {
     if (firstWord === '/use' || firstWord === '/resume') {
       const ref = rest.trim()
       if (ref.length === 0) {
-        await this.send(chat, '用法：/use <会话ID>（先用 /list 或 /sessions 查看）')
+        await this.send(chat, '用法：/use <会话ID>（先用 /cursession 或 /session 查看）')
       } else {
         await this.selectSessionByRef(chat, ref)
       }
@@ -693,7 +710,7 @@ class QQBridge {
       await this.showFileDiffByRef(chat, rest)
       return true
     }
-    if (firstWord === '/changes' || firstWord === '/diff' || lower === 'changes' || lower === 'diff'
+    if (firstWord === '/change' || firstWord === '/diff' || lower === 'change' || lower === 'diff'
       || bare === '变更' || bare === '文件变更') {
       await this.showChanges(chat, rest)
       return true
@@ -1151,24 +1168,23 @@ class QQBridge {
     ])
   }
 
-  async selectWorkspaceByRef(chat, ref) {
-    let workspaces
-    try {
-      workspaces = this.ctx.workspaceRegistry.list()
-    } catch (error) {
-      await this.send(chat, `读取工作区失败：${truncate(errorMessage(error), 300)}`)
-      return
-    }
+  findWorkspacesByRef(ref) {
     const query = String(ref).trim().toLowerCase()
     const fields = (workspace) => [
       workspace.id,
       workspace.title,
       workspace.path,
     ].map((value) => String(value ?? '').toLowerCase())
+    const workspaces = this.ctx.workspaceRegistry.list()
     let matches = workspaces.filter((workspace) => fields(workspace).includes(query))
     if (matches.length === 0) {
       matches = workspaces.filter((workspace) => fields(workspace).some((value) => value.includes(query)))
     }
+    return matches
+  }
+
+  async selectWorkspaceByRef(chat, ref) {
+    const matches = this.findWorkspacesByRef(ref)
     if (matches.length === 0) {
       await this.send(chat, `没有找到工作区「${truncate(ref, 40)}」；发送 /workspace 查看列表。`)
       return
@@ -1184,6 +1200,57 @@ class QQBridge {
     chat.workspaceTitle = workspace.title
     chat.menu = { mode: 'sessions', workspaceIds: [], sessionIds: [] }
     await this.showSessions(chat)
+  }
+
+  async showNewSessionWorkspaces(chat) {
+    let workspaces = []
+    try {
+      workspaces = this.ctx.workspaceRegistry.list()
+    } catch (error) {
+      await this.send(chat, `读取工作区失败：${truncate(errorMessage(error), 300)}`)
+      return
+    }
+    if (workspaces.length === 0) {
+      chat.menu = { mode: 'idle', workspaceIds: [], sessionIds: [] }
+      await this.send(chat, '当前 DSH 还没有工作区，请先创建一个工作区。')
+      return
+    }
+    chat.menu = {
+      mode: 'new-session',
+      workspaceIds: workspaces.map((workspace) => workspace.id),
+      sessionIds: [],
+    }
+    const lines = ['📂 **新建会话：先选择工作区**', '']
+    workspaces.forEach((workspace) => {
+      const path = truncate(workspace.path ?? '', 70)
+      const title = truncate(workspace.title || path, 40)
+      const label = `📁 ${title}${path ? ` · ${path}` : ''}`
+      lines.push(`<qqbot-cmd-input text="/newsession ${escapeCmdInput(workspace.title || path)}" show="${escapeCmdInput(label)}" reference="false"/>`)
+    })
+    lines.push('', '点击工作区会预填 /newsession 名称，再点发送；也可以回复序号，x 取消。')
+    await this.sendMenu(chat, lines.join('\n'), [], [
+      { label: '取消', data: 'x' },
+    ])
+  }
+
+  async createSessionByWorkspaceRef(chat, ref) {
+    const matches = this.findWorkspacesByRef(ref)
+    if (matches.length === 0) {
+      await this.send(chat, `没有找到工作区「${truncate(ref, 40)}」；发送 /newsession 查看列表。`)
+      return
+    }
+    if (matches.length > 1) {
+      const names = matches.slice(0, 10).map((workspace) => `- ${workspace.title || workspace.path}`)
+      await this.send(chat, ['匹配到多个工作区：', ...names, '请用完整路径或 ID。'].join('\n'))
+      return
+    }
+    await this.createSessionInWorkspace(chat, matches[0])
+  }
+
+  async createSessionInWorkspace(chat, workspace) {
+    chat.workspaceId = workspace.id
+    chat.workspaceTitle = workspace.title
+    await this.createSession(chat)
   }
 
   async selectWorkspace(chat, index) {
@@ -1439,7 +1506,7 @@ class QQBridge {
   async selectSession(chat, index, sessionIds = chat.menu.sessionIds, workspaceIds = []) {
     const sessionId = sessionIds[index]
     if (sessionId === undefined) {
-      await this.send(chat, '该序号无效，请回复 /list 或 /sessions 重新查看。')
+      await this.send(chat, '该序号无效，请回复 /cursession 或 /session 重新查看。')
       return
     }
     await this.selectSessionById(chat, sessionId, workspaceIds[index])
@@ -1472,7 +1539,7 @@ class QQBridge {
       return id.toLowerCase().endsWith(query)
     })
     if (matches.length === 0) {
-      await this.send(chat, `没有找到会话「${truncate(ref, 40)}」；发送 /list 或 /sessions 查看列表。`)
+      await this.send(chat, `没有找到会话「${truncate(ref, 40)}」；发送 /cursession 或 /session 查看列表。`)
       return
     }
     if (matches.length > 1) {
@@ -1638,10 +1705,10 @@ class QQBridge {
     const lines = [`📂 工作区「${workspace.title}」找到 ${repos.length} 个 git 仓库：`, '']
     shown.forEach((repo) => {
       const relative = nodePath.relative(workspace.path, repo.path) || repo.name
-      lines.push(`<qqbot-cmd-input text="/changes ${escapeCmdInput(relative)}" show="${escapeCmdInput(`📁 ${relative}`)}" reference="false"/>`)
+      lines.push(`<qqbot-cmd-input text="/change ${escapeCmdInput(relative)}" show="${escapeCmdInput(`📁 ${relative}`)}" reference="false"/>`)
     })
     lines.push('')
-    lines.push('点击仓库会预填 /changes 路径，再点发送；b 返回，x 取消。')
+    lines.push('点击仓库会预填 /change 路径，再点发送；b 返回，x 取消。')
     await this.sendMenu(chat, lines.join('\n'), [], [
       { label: '返回', data: 'b' },
       { label: '取消', data: 'x' },
@@ -1673,7 +1740,7 @@ class QQBridge {
     chat.repoChoices = []
     if (workspace === undefined || repo === undefined) {
       chat.menu = { mode: 'idle', workspaceIds: [], sessionIds: [] }
-      await this.send(chat, '仓库上下文已失效，请重新执行 /changes。')
+      await this.send(chat, '仓库上下文已失效，请重新执行 /change。')
       return
     }
     await this.showChanges(chat, nodePath.relative(workspace.path, repo.path))
@@ -1855,7 +1922,7 @@ class QQBridge {
   async showFileDiffByRef(chat, ref) {
     const context = chat.changeContext
     if (context === undefined || !Array.isArray(chat.changeFiles) || chat.changeFiles.length === 0) {
-      await this.send(chat, '变更列表已失效，请重新执行 /changes。')
+      await this.send(chat, '变更列表已失效，请重新执行 /change。')
       return
     }
     const query = String(ref).trim().replace(/^\.\//, '')
@@ -1866,7 +1933,7 @@ class QQBridge {
       file = chat.changeFiles.find((entry) => entry.path === relative)
     }
     if (file === undefined) {
-      await this.send(chat, `当前变更列表里没有「${truncate(query, 80)}」；请重新执行 /changes。`)
+      await this.send(chat, `当前变更列表里没有「${truncate(query, 80)}」；请重新执行 /change。`)
       return
     }
     await this.showFileDiff(chat, file)
@@ -1875,7 +1942,7 @@ class QQBridge {
   async showFileDiff(chat, file) {
     const context = chat.changeContext
     if (context === undefined) {
-      await this.send(chat, '变更上下文已失效，请重新执行 /changes。')
+      await this.send(chat, '变更上下文已失效，请重新执行 /change。')
       return
     }
     let diff
@@ -1945,7 +2012,7 @@ class QQBridge {
   async showDiffPage(chat, page) {
     const state = chat.diff
     if (state === undefined || state.pages.length === 0) {
-      await this.send(chat, '差异上下文已失效，请重新执行 /changes。')
+      await this.send(chat, '差异上下文已失效，请重新执行 /change。')
       return
     }
     const index = Math.min(Math.max(page, 0), state.pages.length - 1)
@@ -1982,7 +2049,7 @@ class QQBridge {
     const state = chat.diff
     if (state === undefined) {
       chat.menu = { mode: 'idle', workspaceIds: [], sessionIds: [] }
-      await this.send(chat, '差异上下文已失效，请重新执行 /changes。')
+      await this.send(chat, '差异上下文已失效，请重新执行 /change。')
       return
     }
     if (lower === 'b' || raw === '返回') {

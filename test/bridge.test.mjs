@@ -435,7 +435,7 @@ test('sessions command lists sessions across workspaces and switches workspace',
   const baseList = ctx.sessionController.list
   ctx.sessionController.list = async () => ({ items: [...(await baseList()).items, cross] })
 
-  await bridge.handleMessage(chat, '/sessions')
+  await bridge.handleMessage(chat, '/session')
   assert.equal(chat.menu.mode, 'all-sessions')
   assert.match(sent.at(-1).text, /跨区会话/)
   assert.match(sent.at(-1).text, /fn-music/)
@@ -508,12 +508,27 @@ test('session bindings persist and restore from the state file', async () => {
   }
 })
 
+test('/newsession can create directly in a named workspace', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent } = harness
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '/newsession misc')
+  assert.equal(chat.workspaceId, 'w1')
+  assert.equal(chat.sessionId, 's3')
+  assert.match(sent.at(-1).text, /已新建会话/)
+})
+
 test('new session reuses the selected workspace', async () => {
   const harness = createHarness()
   const { bridge, chat, sent } = harness
   await bridge.handleMessage(chat, 'hi')
   await bridge.handleMessage(chat, '1')
   await bridge.handleMessage(chat, '0')
+  assert.equal(chat.menu.mode, 'new-session')
+  assert.match(sent.at(-1).text, /新建会话：先选择工作区/)
+  assert.match(sent.at(-1).text, /\/newsession misc/)
+  await bridge.handleMessage(chat, '1')
   assert.equal(chat.sessionId, 's3')
   assert.match(sent.at(-1).text, /已新建会话/)
 })
@@ -542,7 +557,7 @@ test('changes command lists the current workspace status', async () => {
   }
   await bridge.handleMessage(chat, 'hi')
   await bridge.handleMessage(chat, '1')
-  await bridge.handleMessage(chat, '/changes')
+  await bridge.handleMessage(chat, '/change')
   const text = sent.at(-1).text
   assert.match(text, /「misc」变更/)
   assert.match(text, /分支：main\.\.\.origin\/main/)
@@ -560,7 +575,7 @@ test('changes menu shows the selected file diff', async () => {
   }
   await bridge.handleMessage(chat, 'hi')
   await bridge.handleMessage(chat, '1')
-  await bridge.handleMessage(chat, '/changes')
+  await bridge.handleMessage(chat, '/change')
   assert.match(sent.at(-1).text, /qqbot-cmd-input/)
   assert.match(sent.at(-1).text, /\/diff util\.js/)
   const labels = sent.at(-1).options.keyboard.content.rows
@@ -589,7 +604,7 @@ test('long file diffs are paginated', async () => {
   bridge.runGit = async (args) => (args[0] === 'status' ? '## main\n M index.js\n' : longDiff)
   await bridge.handleMessage(chat, 'hi')
   await bridge.handleMessage(chat, '1')
-  await bridge.handleMessage(chat, '/changes')
+  await bridge.handleMessage(chat, '/change')
   await bridge.handleMessage(chat, '1')
   assert.match(sent.at(-1).text, /1\/\d+/)
   const firstButtons = sent.at(-1).options.keyboard.content.rows
@@ -620,12 +635,12 @@ test('changes offers a selector when the workspace has multiple repositories', a
   }
   await bridge.handleMessage(chat, 'hi')
   await bridge.handleMessage(chat, '1')
-  await bridge.handleMessage(chat, '/changes')
+  await bridge.handleMessage(chat, '/change')
   assert.equal(chat.menu.mode, 'repos')
   assert.match(sent.at(-1).text, /a/)
   assert.match(sent.at(-1).text, /b/)
   assert.match(sent.at(-1).text, /qqbot-cmd-input/)
-  assert.match(sent.at(-1).text, /\/changes b/)
+  assert.match(sent.at(-1).text, /\/change b/)
   await bridge.handleMessage(chat, '2')
   assert.match(sent.at(-1).text, /b\/index\.js|index\.js/)
   assert.equal(chat.menu.mode, 'changes')
@@ -671,7 +686,7 @@ test('selecting an untracked nested repository opens its changes', async () => {
     }
     await bridge.handleMessage(chat, 'hi')
     await bridge.handleMessage(chat, '1')
-    await bridge.handleMessage(chat, '/changes')
+    await bridge.handleMessage(chat, '/change')
     assert.match(sent.at(-1).text, /git 仓库/)
     await bridge.handleMessage(chat, '1')
     assert.match(sent.at(-1).text, /csv-file/)
@@ -701,7 +716,7 @@ test('selecting an untracked directory reports it instead of reading it', async 
     }
     await bridge.handleMessage(chat, 'hi')
     await bridge.handleMessage(chat, '1')
-    await bridge.handleMessage(chat, '/changes')
+    await bridge.handleMessage(chat, '/change')
     await bridge.handleMessage(chat, '1')
     assert.match(sent.at(-1).text, /newdir/)
     assert.match(sent.at(-1).text, /未跟踪目录/)
@@ -716,7 +731,7 @@ test('changes command reports a clean workspace', async () => {
   bridge.runGit = async () => '## main\n'
   await bridge.handleMessage(chat, 'hi')
   await bridge.handleMessage(chat, '1')
-  await bridge.handleMessage(chat, '/changes')
+  await bridge.handleMessage(chat, '/change')
   assert.match(sent.at(-1).text, /干净/)
 })
 
@@ -729,7 +744,7 @@ test('changes command reports a non-git workspace', async () => {
   bridge.discoverRepos = async () => []
   await bridge.handleMessage(chat, 'hi')
   await bridge.handleMessage(chat, '1')
-  await bridge.handleMessage(chat, '/changes')
+  await bridge.handleMessage(chat, '/change')
   assert.match(sent.at(-1).text, /不是 git 仓库/)
 })
 
@@ -746,7 +761,7 @@ test('changes command falls back to a single nested repository', async () => {
   }
   await bridge.handleMessage(chat, 'hi')
   await bridge.handleMessage(chat, '1')
-  await bridge.handleMessage(chat, '/changes')
+  await bridge.handleMessage(chat, '/change')
   const text = sent.at(-1).text
   assert.match(text, /misc\/dsh-qq-bridge/)
   assert.match(text, /index\.js/)
