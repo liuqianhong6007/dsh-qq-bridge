@@ -32,7 +32,7 @@ MOCK_QQ_SCENARIO=group ELECTRON_RUN_AS_NODE=1 "$DSH_NODE_EXECUTABLE" test/mock-q
 
 - 私聊：工作区菜单 → 会话列表 → 进入现有会话 → `/status` → `/end` → 新建会话 → prompt → `🤖 连接成功。` 被动回复（`msg_seq` 递增）；
 - 群聊：`GROUP_AT_MESSAGE_CREATE` → 群里选择工作区、列出会话、返回工作区，回复走 `/v2/groups/{group_openid}/messages`；
-- 79 个单元测试全部通过。
+- 78 个单元测试全部通过。
 
 运行 mock 后会生成 `test/mock-report.json`（已加入 `.gitignore`，不提交）。
 

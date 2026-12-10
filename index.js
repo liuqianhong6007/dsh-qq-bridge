@@ -550,7 +550,7 @@ class QQBridge {
   async handleMessage(chat, text) {
     try {
       if (text.length === 0) {
-        await this.send(chat, '请发送文字消息。回复 /workspace（工作区）选择工作区与会话。')
+        await this.send(chat, '请发送文字消息。')
         return
       }
       if (await this.handleCommand(chat, text)) return
@@ -595,7 +595,7 @@ class QQBridge {
         if (index !== undefined) {
           const workspace = this.ctx.workspaceRegistry.get(chat.menu.workspaceIds[index])
           if (workspace === undefined) {
-            await this.send(chat, '该工作区已不存在，请重新 /new。')
+            await this.send(chat, '该工作区已不存在，请重新 /newsession。')
             return
           }
           await this.createSessionInWorkspace(chat, workspace)
@@ -611,7 +611,7 @@ class QQBridge {
           await this.selectWorkspace(chat, index)
           return
         }
-        await this.send(chat, '请回复工作区序号，或 /workspace（工作区）重新查看。')
+        await this.send(chat, '请回复工作区序号。')
         return
       }
 
@@ -728,7 +728,7 @@ class QQBridge {
     if (firstWord === '/unbind' || lower === 'unbind'
       || bare === '解除绑定' || bare === '结束' || bare === '退出' || bare === '结束会话' || bare === '退出会话') {
       this.unbindSession(chat)
-      await this.send(chat, '已解除当前会话绑定。回复 /workspace（工作区）重新选择。')
+      await this.send(chat, '已解除当前会话绑定。')
       return true
     }
     if (firstWord === '/y' || firstWord === '/yes' || bare === '同意' || bare === '允许'
@@ -992,7 +992,7 @@ class QQBridge {
 
   async showModels(chat) {
     if (chat.sessionId === undefined) {
-      await this.send(chat, '当前没有绑定会话。请先 /workspace（工作区）选择会话。')
+      await this.send(chat, '当前没有绑定会话。')
       return
     }
     if (typeof this.ctx.sessionController.modelCatalog !== 'function') {
@@ -1404,7 +1404,6 @@ class QQBridge {
         lines.push(`<qqbot-cmd-input text="/use ${sessionShortId(item.sessionId)}" show="${escapeCmdInput(label)}" reference="false"/>`)
       })
     }
-    lines.push('')
     await this.sendMenu(chat, lines.join('\n'), [], [
       { label: '＋ 新建会话', data: '0' },
       { label: '↩ 返回工作区', data: 'b' },
@@ -1500,13 +1499,13 @@ class QQBridge {
     }
   }
 
-  async selectSession(chat, index, sessionIds = chat.menu.sessionIds, workspaceIds = []) {
+  async selectSession(chat, index, sessionIds = chat.menu.sessionIds) {
     const sessionId = sessionIds[index]
     if (sessionId === undefined) {
       await this.send(chat, '该序号无效，请回复 /cursession 或 /session 重新查看。')
       return
     }
-    await this.selectSessionById(chat, sessionId, workspaceIds[index])
+    await this.selectSessionById(chat, sessionId)
   }
 
   workspaceForSession(sessionId) {
@@ -1704,7 +1703,6 @@ class QQBridge {
       const relative = nodePath.relative(workspace.path, repo.path) || repo.name
       lines.push(`<qqbot-cmd-input text="/change ${escapeCmdInput(relative)}" show="${escapeCmdInput(`📁 ${relative}`)}" reference="false"/>`)
     })
-    lines.push('')
     await this.sendMenu(chat, lines.join('\n'), [], [
       { label: '返回', data: 'b' },
       { label: '取消', data: 'x' },
@@ -1744,7 +1742,7 @@ class QQBridge {
 
   async showChanges(chat, arg, parentArg) {
     if (chat.workspaceId === undefined) {
-      await this.send(chat, '当前没有选择工作区。回复 /workspace（工作区）选择。')
+      await this.send(chat, '当前没有选择工作区。')
       return
     }
     const workspace = this.ctx.workspaceRegistry.get(chat.workspaceId)
@@ -1875,7 +1873,6 @@ class QQBridge {
       ...(branch ? [`分支：${branch.replace(/^##\s*/, '')}`] : []),
       '',
       ...treeLines,
-      '',
     ].join('\n')
     await this.sendMenu(chat, body, [], [
       { label: '返回', data: 'b' },
@@ -2079,7 +2076,7 @@ class QQBridge {
 
   async showStatus(chat) {
     if (chat.sessionId === undefined) {
-      await this.send(chat, '当前没有绑定会话。回复 /workspace（工作区）选择。')
+      await this.send(chat, '当前没有绑定会话。')
       return
     }
     let running = '未知'

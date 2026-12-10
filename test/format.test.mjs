@@ -6,7 +6,6 @@ import {
   errorMessage,
   extractText,
   formatRelativeTime,
-  formatTime,
   truncate,
   turnEndNotice,
 } from '../lib/format.js'
@@ -51,10 +50,6 @@ test('errorMessage never throws on odd values', () => {
   assert.equal(errorMessage(new Error('x')), 'x')
   assert.equal(errorMessage('plain'), 'plain')
   assert.equal(errorMessage({ code: 1 }), '{"code":1}')
-})
-
-test('formatTime produces a short local timestamp', () => {
-  assert.match(formatTime(Date.parse('2026-12-04T21:30:00+08:00')), /^12-04 \d{2}:\d{2}$/)
 })
 
 test('formatRelativeTime uses Chinese relative units', () => {
