@@ -783,7 +783,6 @@ test('approval request can be allowed from QQ', async () => {
   })
   await chat.sendChain
   assert.match(sent.at(-1).text, /bash/)
-  assert.match(sent.at(-1).text, /\/y/)
   assert.equal(sent.at(-1).markdown, true)
   const approvalData = sent.at(-1).options.keyboard.content.rows
     .flatMap((row) => row.buttons)

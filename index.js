@@ -601,7 +601,7 @@ class QQBridge {
           await this.createSessionInWorkspace(chat, workspace)
           return
         }
-        await this.send(chat, '请选择工作区序号，或 x 取消。')
+        await this.send(chat, '请选择工作区序号。')
         return
       }
 
@@ -629,7 +629,7 @@ class QQBridge {
           await this.selectSession(chat, index)
           return
         }
-        await this.send(chat, '请回复会话序号进入；0 新建会话，b 返回工作区列表。')
+        await this.send(chat, '请选择会话，或使用下方按钮。')
         return
       }
 
@@ -811,7 +811,7 @@ class QQBridge {
         lines.push(`<qqbot-cmd-input text="/browse ${escapeCmdInput(entry.name)}" show="${escapeCmdInput(`📂 ${truncate(entry.name, 30)}/`)}" reference="false"/>`)
       })
     }
-    lines.push('', '点击目录进入；u 上一级；s 选择当前目录；n 新建子目录；x 取消')
+    if (!this.options.buttons) lines.push('', '回复序号进入；u 上一级；s 选择当前目录；n 新建子目录；x 取消')
     const controls = [
       { label: '上一级', data: 'u' },
       { label: '选择当前', data: 's', style: 1 },
@@ -837,7 +837,9 @@ class QQBridge {
       }
       const name = text.trim()
       if (name.length === 0 || /[\\/]/.test(name) || name === '.' || name === '..') {
-        await this.send(chat, '目录名不能为空，也不能包含 / 或 \\，请重新输入，或回复 x 取消。')
+        await this.send(chat, this.options.buttons
+          ? '目录名不能为空，也不能包含 / 或 \\，请重新输入，或点击取消。'
+          : '目录名不能为空，也不能包含 / 或 \\，请重新输入，或回复 x 取消。')
         return
       }
       const target = nodePath.join(browse.path, name)
@@ -879,7 +881,7 @@ class QQBridge {
       await this.startWorkspaceBrowser(chat, browse.entries[index].path)
       return
     }
-    await this.send(chat, '请点击目录，或 u 上一级 / s 选择当前 / n 新建子目录 / x 取消。')
+    await this.send(chat, '请点击目录，或使用下方按钮。')
   }
 
   async browseDirectory(chat, ref) {
@@ -981,7 +983,7 @@ class QQBridge {
       chat.workspaceId = workspace.id
       chat.workspaceTitle = workspace.title
       chat.menu = { mode: 'sessions', workspaceIds: [], sessionIds: [] }
-      await this.send(chat, `已创建工作区「${truncate(workspace.title, 40)}」\n${canonical}\n回复 0 新建会话。`)
+      await this.send(chat, `已创建工作区「${truncate(workspace.title, 40)}」\n${canonical}`)
       await this.showSessions(chat)
     } catch (error) {
       await this.send(chat, `新建工作区失败：${truncate(errorMessage(error), 300)}`)
@@ -1031,7 +1033,6 @@ class QQBridge {
       const text = `${choice.provider}/${choice.model}`
       lines.push(`<qqbot-cmd-input text="/model ${escapeCmdInput(text)}" show="${escapeCmdInput(label)}" reference="false"/>`)
     })
-    lines.push('', '点击模型会预填 /model provider/model，再点发送；b 返回；x 取消。')
     await this.sendMenu(chat, lines.join('\n'), [], [
       { label: '返回', data: 'b' },
       { label: '取消', data: 'x' },
@@ -1049,7 +1050,7 @@ class QQBridge {
     }
     const index = parseIndex(raw, chat.modelChoices.length)
     if (index === undefined) {
-      await this.send(chat, '请点击模型，或回复模型序号；b 返回 / x 取消。')
+      await this.send(chat, '请点击模型，或回复模型序号。')
       return
     }
     await this.switchModel(chat, chat.modelChoices[index])
@@ -1162,7 +1163,6 @@ class QQBridge {
       const label = `📁 ${title}${path ? ` · ${path}` : ''}`
       lines.push(`<qqbot-cmd-input text="/workspace ${escapeCmdInput(workspace.title || path)}" show="${escapeCmdInput(label)}" reference="false"/>`)
     })
-    lines.push('', '点击工作区会预填 /workspace 名称，再点发送；也可以回复序号。')
     await this.sendMenu(chat, lines.join('\n'), [], [
       { label: '刷新', data: '/workspace' },
     ])
@@ -1227,7 +1227,6 @@ class QQBridge {
       const label = `📁 ${title}${path ? ` · ${path}` : ''}`
       lines.push(`<qqbot-cmd-input text="/newsession ${escapeCmdInput(workspace.title || path)}" show="${escapeCmdInput(label)}" reference="false"/>`)
     })
-    lines.push('', '点击工作区会预填 /newsession 名称，再点发送；也可以回复序号，x 取消。')
     await this.sendMenu(chat, lines.join('\n'), [], [
       { label: '取消', data: 'x' },
     ])
@@ -1331,7 +1330,6 @@ class QQBridge {
       '',
       ...groupedLines,
     ]
-    lines.push('点击会话会预填 /use 会话ID，再点发送；b 返回，x 取消。')
     await this.sendMenu(chat, lines.join('\n'), [], [
       { label: '返回', data: 'b' },
       { label: '取消', data: 'x' },
@@ -1354,7 +1352,7 @@ class QQBridge {
     }
     const index = parseIndex(raw, chat.allSessionChoices.length)
     if (index === undefined) {
-      await this.send(chat, '请回复会话序号，或 b 返回 / x 取消。')
+      await this.send(chat, '请点击会话，或回复序号。')
       return
     }
     const choice = chat.allSessionChoices[index]
@@ -1407,7 +1405,6 @@ class QQBridge {
       })
     }
     lines.push('')
-    lines.push('点击会话会预填 /use 会话ID，再点发送；0 新建会话；b 返回工作区列表。')
     await this.sendMenu(chat, lines.join('\n'), [], [
       { label: '＋ 新建会话', data: '0' },
       { label: '↩ 返回工作区', data: 'b' },
@@ -1593,7 +1590,7 @@ class QQBridge {
         lines.push('', entry.role === 'user' ? '👤 你' : '🤖 DSH', '', entry.text)
       }
     }
-    lines.push('', '直接发送文字即可对话；/status（状态）查看状态，/workspace（工作区）切换，/unbind（解除绑定）退出。')
+    lines.push('', '直接发送文字即可对话。')
     await this.send(chat, lines.join('\n'), { markdown: true })
   }
 
@@ -1612,7 +1609,7 @@ class QQBridge {
       chat.menu = { mode: 'idle', workspaceIds: [], sessionIds: [] }
       await this.send(
         chat,
-        '已新建会话。\n直接发送文字开始对话；/status（状态）查看状态，/workspace（工作区）切换，/unbind（解除绑定）退出。',
+        '已新建会话。\n直接发送文字开始对话。',
       )
     } catch (error) {
       await this.send(chat, `新建会话失败：${truncate(errorMessage(error), 300)}`)
@@ -1708,7 +1705,6 @@ class QQBridge {
       lines.push(`<qqbot-cmd-input text="/change ${escapeCmdInput(relative)}" show="${escapeCmdInput(`📁 ${relative}`)}" reference="false"/>`)
     })
     lines.push('')
-    lines.push('点击仓库会预填 /change 路径，再点发送；b 返回，x 取消。')
     await this.sendMenu(chat, lines.join('\n'), [], [
       { label: '返回', data: 'b' },
       { label: '取消', data: 'x' },
@@ -1732,7 +1728,7 @@ class QQBridge {
     }
     const index = parseIndex(raw, chat.repoChoices.length)
     if (index === undefined) {
-      await this.send(chat, '请回复仓库序号，或 b 返回 / x 取消。')
+      await this.send(chat, '请点击仓库，或回复序号。')
       return
     }
     const workspace = this.ctx.workspaceRegistry.get(chat.workspaceId)
@@ -1880,7 +1876,6 @@ class QQBridge {
       '',
       ...treeLines,
       '',
-      '点击文件查看 diff；b 返回，x 取消。',
     ].join('\n')
     await this.sendMenu(chat, body, [], [
       { label: '返回', data: 'b' },
@@ -1913,7 +1908,7 @@ class QQBridge {
     }
     const index = parseIndex(raw, chat.changeFiles.length)
     if (index === undefined) {
-      await this.send(chat, '请回复文件序号，或 b 返回 / x 取消。')
+      await this.send(chat, '请点击文件，或回复序号。')
       return
     }
     await this.showFileDiff(chat, chat.changeFiles[index])
@@ -2038,7 +2033,7 @@ class QQBridge {
           header,
           state.pages[index],
           '',
-          '回复 n 下一页，p 上一页，b 返回。',
+          this.options.buttons ? '' : '回复 n 下一页，p 上一页，b 返回。',
         ].join('\n')
     await this.sendMenu(chat, body, [], controls)
   }
@@ -2079,7 +2074,7 @@ class QQBridge {
       await this.showDiffPage(chat, state.page - 1)
       return
     }
-    await this.send(chat, '请回复 n 下一页、p 上一页，或 b 返回。')
+    await this.send(chat, '请点击翻页按钮，或回复 n/p。')
   }
 
   async showStatus(chat) {
@@ -2284,7 +2279,7 @@ class QQBridge {
       ]
       if (reason.length > 0) lines.push(`原因：${truncate(reason, 300)}`)
       if (chat.approvals.length > 1) lines.push(`待审批请求：${chat.approvals.length} 个`)
-      lines.push('回复 /y 允许一次，/n 拒绝。')
+      if (!this.options.buttons) lines.push('回复 /y 允许一次，/n 拒绝。')
       const options = {}
       if (this.options.buttons) {
         options.markdown = true
