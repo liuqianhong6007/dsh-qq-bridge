@@ -417,7 +417,7 @@ test('archived and subagent sessions are hidden from the session list', async ()
   assert.doesNotMatch(text, /写文档/)
 })
 
-test('sessions command lists sessions across workspaces and switches workspace', async () => {
+test('session command chooses a workspace before listing its sessions', async () => {
   const harness = createHarness()
   const { bridge, chat, sent, ctx, workspace } = harness
   const second = { id: 'w2', title: 'fn-music', path: '/tmp/fn', sessionIds: ['s3'] }
@@ -436,14 +436,17 @@ test('sessions command lists sessions across workspaces and switches workspace',
   ctx.sessionController.list = async () => ({ items: [...(await baseList()).items, cross] })
 
   await bridge.handleMessage(chat, '/session')
-  assert.equal(chat.menu.mode, 'all-sessions')
-  assert.match(sent.at(-1).text, /跨区会话/)
+  assert.equal(chat.menu.mode, 'workspaces')
+  assert.match(sent.at(-1).text, /选择工作区查看会话/)
   assert.match(sent.at(-1).text, /fn-music/)
+
+  await bridge.handleMessage(chat, '2')
+  assert.equal(chat.workspaceId, 'w2')
+  assert.match(sent.at(-1).text, /跨区会话/)
   assert.match(sent.at(-1).text, /qqbot-cmd-input/)
-  assert.match(sent.at(-1).text, /\/use s1/)
+  assert.match(sent.at(-1).text, /\/use s3/)
 
   await bridge.handleMessage(chat, '1')
-  assert.equal(chat.workspaceId, 'w2')
   assert.equal(chat.sessionId, 's3')
   assert.match(sent.at(-1).text, /已进入会话「跨区会话」/)
 })
@@ -462,7 +465,7 @@ test('/use resolves session IDs after entering a session', async () => {
   assert.equal(chat.menu.mode, 'idle')
 })
 
-test('workspace session list no longer truncates entries', async () => {
+test('workspace session list paginates through every entry', async () => {
   const harness = createHarness()
   const { bridge, chat, sent, workspace, ctx } = harness
   const items = Array.from({ length: 25 }, (_, index) => ({
@@ -476,7 +479,14 @@ test('workspace session list no longer truncates entries', async () => {
   ctx.sessionController.list = async () => ({ items })
   await bridge.handleMessage(chat, 'hi')
   await bridge.handleMessage(chat, '1')
-  const text = sent.at(-1).text
+  let text = sent.at(-1).text
+  assert.match(text, /第 1\/3 页/)
+  assert.doesNotMatch(text, /会话 25/)
+  await bridge.handleMessage(chat, 'next')
+  assert.match(sent.at(-1).text, /第 2\/3 页/)
+  await bridge.handleMessage(chat, 'next')
+  text = sent.at(-1).text
+  assert.match(text, /第 3\/3 页/)
   assert.match(text, /会话 25/)
   assert.doesNotMatch(text, /仅显示前/)
 })
@@ -986,8 +996,9 @@ test('slash-prefixed Chinese quick commands are recognized', async () => {
 
   await bridge.handleMessage(chat, '1')
   await bridge.handleMessage(chat, '/会话')
-  assert.match(sent.at(-1).text, /的会话/)
+  assert.match(sent.at(-1).text, /选择工作区查看会话/)
 
+  await bridge.handleMessage(chat, '1')
   await bridge.handleMessage(chat, '1')
   await bridge.handleMessage(chat, '/状态')
   assert.match(sent.at(-1).text, /状态：空闲/)
