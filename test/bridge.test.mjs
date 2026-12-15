@@ -66,11 +66,41 @@ function createHarness(overrides = {}) {
           {
             id: 'p',
             name: 'Provider P',
-            models: [{ id: 'm', name: 'Model M' }, { id: 'm2', name: 'Model M2' }],
+            models: [
+              {
+                id: 'm',
+                name: 'Model M',
+                reasoning: {
+                  defaultEffort: 'medium',
+                  efforts: [
+                    { id: 'low', name: 'Low' },
+                    { id: 'medium', name: 'Medium' },
+                    { id: 'high', name: 'High' },
+                  ],
+                },
+              },
+              {
+                id: 'm2',
+                name: 'Model M2',
+                reasoning: {
+                  defaultEffort: 'medium',
+                  efforts: [
+                    { id: 'low', name: 'Low' },
+                    { id: 'high', name: 'High' },
+                  ],
+                },
+              },
+            ],
           },
         ],
       }),
-      selectModel: async (request) => ({ selected: { provider: request.provider, model: request.model } }),
+      selectModel: async (request) => ({
+        selected: {
+          provider: request.provider,
+          model: request.model,
+          ...(request.reasoningEffort === undefined ? {} : { reasoningEffort: request.reasoningEffort }),
+        },
+      }),
     },
     get: (name) => (
       name === 'agentDefaultModel'
@@ -403,7 +433,7 @@ test('model command lists and switches the current model', async () => {
   })
   bridge.onSessionEvent({ id: 's1' }, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
   await chat.sendChain
-  assert.match(sent.at(-1).text, /^📍 当前会话：misc \/ 修登录 · 模型：m2/)
+  assert.match(sent.at(-1).text, /^📍 当前会话：misc \/ 修登录 · \*\*模型：m2\*\*/)
 })
 
 test('archived and subagent sessions are hidden from the session list', async () => {
@@ -584,6 +614,83 @@ test('/history refreshes and shows a previously unanswered turn after it is answ
   const text = sent.at(-1).text
   assert.match(text, /第二个问题/)
   assert.match(text, /第二个回答/)
+})
+
+test('reasoning command lists and switches thinking levels', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent, ctx } = harness
+  let selected
+  ctx.sessionController.selectModel = async (request) => {
+    selected = request
+    return {
+      selected: {
+        provider: request.provider,
+        model: request.model,
+        ...(request.reasoningEffort === undefined ? {} : { reasoningEffort: request.reasoningEffort }),
+      },
+    }
+  }
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '/thinking')
+  assert.match(sent.at(-1).text, /当前思考等级：Medium/)
+  assert.match(sent.at(-1).text, /\/thinking high/)
+  await bridge.handleMessage(chat, '/thinking high')
+  assert.equal(selected.reasoningEffort, 'high')
+  assert.equal(chat.reasoningEffort, 'high')
+  await bridge.handleMessage(chat, '/status')
+  assert.match(sent.at(-1).text, /思考等级：high/)
+})
+
+test('model catalog can come from modelController', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent, ctx } = harness
+  delete ctx.sessionController.modelCatalog
+  ctx.modelController = {
+    catalog: async () => ({
+      default: { provider: 'p', model: 'm' },
+      groups: [{
+        id: 'p',
+        name: 'Provider P',
+        models: [{
+          id: 'm',
+          name: 'Model M',
+          reasoning: {
+            defaultEffort: 'medium',
+            efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }],
+          },
+        }],
+      }],
+    }),
+  }
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '/thinking')
+  assert.match(sent.at(-1).text, /当前思考等级：medium/)
+  assert.match(sent.at(-1).text, /\/thinking high/)
+})
+
+test('entering a session shows its current model and reasoning effort', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent, ctx } = harness
+  ctx.sessionController.events = async () => ({
+    records: [
+      {
+        type: 'event',
+        event: {
+          type: 'request/header',
+          data: { header: { config: { provider: 'p', model: 'm', reasoningEffort: 'high' } } },
+        },
+      },
+    ],
+  })
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '1')
+  assert.match(sent.at(-1).text, /模型：m（p）/)
+  assert.match(sent.at(-1).text, /思考等级：high/)
 })
 
 test('new session reuses the selected workspace', async () => {

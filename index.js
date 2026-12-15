@@ -25,7 +25,7 @@ import {
   turnEndNotice,
 } from './lib/format.js'
 
-export const inject = ['sessionController', 'workspaceRegistry']
+export const inject = ['sessionController', 'modelController', 'workspaceRegistry']
 
 const PASSIVE_REPLY_LIMIT = 5
 const GROUP_PASSIVE_WINDOW_MS = 5 * 60 * 1000
@@ -44,6 +44,7 @@ const HELP_TEXT = [
   '/history（历史）       分页查看最近会话历史',
   '/change（变更）       查看文件变更树与单个文件差异',
   '/model（模型）        查看/切换当前模型',
+  '/thinking（思考等级）  查看/切换当前模型的思考等级',
   '/stop（停止）         停止当前回合',
   '/unbind（解除绑定）   解除当前 QQ 与 DSH 会话的绑定（不结束 DSH 会话）',
   '/whoami（我是谁）     查看你的 OpenID',
@@ -67,6 +68,7 @@ const QQ_PANEL_ITEMS = [
   { type: 'command', name: 'status', desc: '会话状态' },
   { type: 'command', name: 'change', desc: '查看文件变更' },
   { type: 'command', name: 'model', desc: '切换模型' },
+  { type: 'command', name: 'thinking', desc: '思考等级' },
   { type: 'command', name: 'help', desc: '命令帮助' },
   { type: 'command', name: 'unbind', desc: '解除绑定' },
 ]
@@ -114,7 +116,7 @@ async function nearestExistingPath(target) {
 const INTERNAL_HISTORY_BLOCKS = /<(system-reminder|available_skills|environment_context|runtime-context|time-context)>[\s\S]*?<\/\1>/gi
 
 const BRIDGE_COMMANDS = new Set([
-  'workspace', 'cursession', 'session', 'newsession', 'use', 'resume', 'history',
+  'workspace', 'cursession', 'session', 'newsession', 'use', 'resume', 'history', 'thinking',
   'status', 'changes', 'diff', 'stop', 'unbind', 'help', 'whoami', 'newworkspace', 'addworkspace',
   'model', 'models',
   'y', 'yes', 'n', 'no',
@@ -389,6 +391,7 @@ class QQBridge {
         chat.sessionId = sessionId
         chat.sessionTitle = sessionLabel(item)
         chat.model = this.defaultModelSelection()
+    chat.reasoningEffort = chat.model?.reasoningEffort
         chat.menu = { mode: 'idle', workspaceIds: [], sessionIds: [] }
         this.bindings.set(sessionId, key)
       }
@@ -439,6 +442,7 @@ class QQBridge {
         sessionId: undefined,
         sessionTitle: undefined,
         model: undefined,
+        reasoningEffort: undefined,
         modelChoices: [],
         repoChoices: [],
         changeParent: undefined,
@@ -731,6 +735,11 @@ class QQBridge {
       await this.showChanges(chat, rest)
       return true
     }
+    if (firstWord === '/thinking' || lower === 'thinking') {
+      if (rest.length > 0) await this.setReasoning(chat, rest)
+      else await this.showReasoning(chat)
+      return true
+    }
     if (firstWord === '/model' || firstWord === '/models' || lower === 'model' || lower === 'models'
       || bare === '模型' || bare === '切换模型') {
       if (rest.length > 0) await this.selectModelByRef(chat, rest)
@@ -1006,18 +1015,138 @@ class QQBridge {
     }
   }
 
-  async showModels(chat) {
+  async findReasoningModel(chat, catalog) {
+    const route = chat.model ?? catalog?.default
+    if (route?.provider === undefined || route?.model === undefined) return undefined
+    for (const group of catalog?.groups ?? []) {
+      if (group?.id !== route.provider) continue
+      for (const model of group?.models ?? []) {
+        if (model?.id === route.model) return { route, model }
+      }
+    }
+    return undefined
+  }
+
+  async showReasoning(chat) {
     if (chat.sessionId === undefined) {
       await this.send(chat, '当前没有绑定会话。')
       return
     }
-    if (typeof this.ctx.sessionController.modelCatalog !== 'function') {
+    if (!this.hasModelCatalog()) {
       await this.send(chat, '当前 DSH 不支持模型目录。')
       return
     }
     let catalog
     try {
-      catalog = await this.ctx.sessionController.modelCatalog()
+      catalog = await this.loadModelCatalog()
+    } catch (error) {
+      await this.send(chat, `读取模型目录失败：${truncate(errorMessage(error), 300)}`)
+      return
+    }
+    const found = await this.findReasoningModel(chat, catalog)
+    const reasoning = found?.model.reasoning
+    if (reasoning === undefined || !Array.isArray(reasoning.efforts) || reasoning.efforts.length === 0) {
+      await this.send(chat, '当前模型不支持设置思考等级。')
+      return
+    }
+    const current = chat.reasoningEffort ?? reasoning.defaultEffort
+    const currentName = reasoning.efforts.find((effort) => effort.id === current)?.name ?? current ?? '(默认)'
+    const lines = [`**🧠 当前思考等级：${currentName}（模型：${found.route.model}）**`, '']
+    for (const effort of reasoning.efforts) {
+      const label = `🧠 ${effort.name ?? effort.id}`
+      lines.push(`<qqbot-cmd-input text="/thinking ${escapeCmdInput(effort.id)}" show="${escapeCmdInput(label)}" reference="false"/>`)
+    }
+    await this.send(chat, lines.join('\n'), { markdown: true })
+  }
+
+  async setReasoning(chat, ref) {
+    if (chat.sessionId === undefined) {
+      await this.send(chat, '当前没有绑定会话。')
+      return
+    }
+    if (typeof this.ctx.sessionController.selectModel !== 'function') {
+      await this.send(chat, '当前 DSH 不支持切换模型。')
+      return
+    }
+    let catalog
+    try {
+      catalog = await this.loadModelCatalog()
+    } catch (error) {
+      await this.send(chat, `读取模型目录失败：${truncate(errorMessage(error), 300)}`)
+      return
+    }
+    const found = await this.findReasoningModel(chat, catalog)
+    const reasoning = found?.model.reasoning
+    if (reasoning === undefined || !Array.isArray(reasoning.efforts) || reasoning.efforts.length === 0) {
+      await this.send(chat, '当前模型不支持设置思考等级。')
+      return
+    }
+    const query = String(ref).trim().toLowerCase()
+    let effort
+    if (query === 'default' || query === '默认') {
+      effort = reasoning.efforts.find((item) => item.id === reasoning.defaultEffort)
+      if (effort === undefined) {
+        await this.send(chat, '当前模型没有默认思考等级。')
+        return
+      }
+    } else {
+      effort = reasoning.efforts.find((item) => (
+        String(item.id).toLowerCase() === query || String(item.name ?? '').toLowerCase() === query
+      ))
+      if (effort === undefined) {
+        effort = reasoning.efforts.find((item) => (
+          String(item.id).toLowerCase().includes(query) || String(item.name ?? '').toLowerCase().includes(query)
+        ))
+      }
+    }
+    if (effort === undefined) {
+      const names = reasoning.efforts.map((item) => item.name ?? item.id).join(' / ')
+      await this.send(chat, `没有找到思考等级「${truncate(ref, 40)}」；可选：${names}`)
+      return
+    }
+    try {
+      const result = await this.ctx.sessionController.selectModel({
+        sessionId: chat.sessionId,
+        provider: found.route.provider,
+        model: found.route.model,
+        reasoningEffort: effort.id,
+      })
+      chat.reasoningEffort = result?.selected?.reasoningEffort ?? effort.id
+      if (result?.selected?.provider && result?.selected?.model) chat.model = result.selected
+      await this.send(chat, `✅ 已切换思考等级为 ${effort.name ?? effort.id}。`)
+    } catch (error) {
+      await this.send(chat, `切换思考等级失败：${truncate(errorMessage(error), 300)}`)
+    }
+  }
+
+  hasModelCatalog() {
+    return typeof this.ctx.modelController?.catalog === 'function'
+      || typeof this.ctx.settingsController?.catalog === 'function'
+      || typeof this.ctx.sessionController?.modelCatalog === 'function'
+  }
+
+  async loadModelCatalog() {
+    if (typeof this.ctx.modelController?.catalog === 'function') {
+      return this.ctx.modelController.catalog()
+    }
+    if (typeof this.ctx.settingsController?.catalog === 'function') {
+      return this.ctx.settingsController.catalog()
+    }
+    return this.ctx.sessionController.modelCatalog()
+  }
+
+  async showModels(chat) {
+    if (chat.sessionId === undefined) {
+      await this.send(chat, '当前没有绑定会话。')
+      return
+    }
+    if (!this.hasModelCatalog()) {
+      await this.send(chat, '当前 DSH 不支持模型目录。')
+      return
+    }
+    let catalog
+    try {
+      catalog = await this.loadModelCatalog()
     } catch (error) {
       await this.send(chat, `读取模型目录失败：${truncate(errorMessage(error), 300)}`)
       return
@@ -1030,6 +1159,7 @@ class QQBridge {
           providerName: group.name ?? group.id,
           model: model.id,
           name: model.name ?? model.id,
+          reasoning: model.reasoning,
         })
       }
     }
@@ -1043,7 +1173,7 @@ class QQBridge {
     if (chat.model === undefined && catalog?.default?.provider && catalog?.default?.model) {
       chat.model = { provider: catalog.default.provider, model: catalog.default.model }
     }
-    const lines = [`当前模型：${modelLabel(chat.model ?? catalog?.default)}`, '', '可用模型：', '']
+    const lines = [`**🤖 当前模型：${modelLabel(chat.model ?? catalog?.default)}**`, '', '可用模型：', '']
     shown.forEach((choice) => {
       const label = `🧠 ${choice.name}（${choice.providerName}）`
       const text = `${choice.provider}/${choice.model}`
@@ -1090,6 +1220,7 @@ class QQBridge {
         model: choice.model,
       })
       chat.model = result?.selected ?? { provider: choice.provider, model: choice.model }
+      chat.reasoningEffort = result?.selected?.reasoningEffort ?? choice.reasoning?.defaultEffort
       chat.menu = { mode: 'idle', workspaceIds: [], sessionIds: [] }
       chat.modelChoices = []
       await this.send(chat, `✅ 已切换模型为 ${modelLabel(chat.model)}。`)
@@ -1108,13 +1239,13 @@ class QQBridge {
       await this.switchModel(chat, chat.modelChoices[numeric])
       return
     }
-    if (typeof this.ctx.sessionController.modelCatalog !== 'function') {
+    if (!this.hasModelCatalog()) {
       await this.send(chat, '当前 DSH 不支持模型目录。')
       return
     }
     let catalog
     try {
-      catalog = await this.ctx.sessionController.modelCatalog()
+      catalog = await this.loadModelCatalog()
     } catch (error) {
       await this.send(chat, `读取模型目录失败：${truncate(errorMessage(error), 300)}`)
       return
@@ -1127,6 +1258,7 @@ class QQBridge {
           providerName: group.name ?? group.id,
           model: model.id,
           name: model.name ?? model.id,
+          reasoning: model.reasoning,
         })
       }
     }
@@ -1346,7 +1478,11 @@ class QQBridge {
       const service = typeof this.ctx.get === 'function' ? this.ctx.get('agentDefaultModel') : undefined
       const selection = service?.currentSelection?.()
       if (selection?.provider && selection?.model) {
-        return { provider: selection.provider, model: selection.model }
+        return {
+          provider: selection.provider,
+          model: selection.model,
+          ...(selection.reasoningEffort === undefined ? {} : { reasoningEffort: selection.reasoningEffort }),
+        }
       }
     } catch {
       // the service may be absent or temporarily unavailable
@@ -1378,7 +1514,7 @@ class QQBridge {
       if (event?.type === 'request/header') {
         const config = event.data?.header?.config
         if (config?.provider && config?.model) {
-          model = { provider: config.provider, model: config.model }
+          model = { provider: config.provider, model: config.model, reasoningEffort: config.reasoningEffort }
         }
       } else if (event?.type === 'assistant/message') {
         const source = event.data?.message?.source
@@ -1507,8 +1643,15 @@ class QQBridge {
     chat.menu = { mode: 'idle', workspaceIds: [], sessionIds: [] }
     chat.sessionPageState = undefined
     const recent = await this.recentHistoryLines(chat, sessionId)
-    if (recent.model !== undefined) chat.model = recent.model
-    const lines = [`已进入会话「${truncate(title, 40)}」。`]
+    if (recent.model !== undefined) {
+      chat.model = recent.model
+      if (recent.model.reasoningEffort !== undefined) chat.reasoningEffort = recent.model.reasoningEffort
+    }
+    const lines = [
+      `已进入会话「${truncate(title, 40)}」。`,
+      `**🤖 当前模型：${chat.model ? modelLabel(chat.model) : '未知'}**`,
+      `**🧠 思考等级：${chat.reasoningEffort ?? '默认'}**`,
+    ]
     if (recent.entries.length > 0) {
       lines.push('', '📜 最近消息：')
       for (const entry of recent.entries) {
@@ -1558,7 +1701,10 @@ class QQBridge {
       return
     }
     const recent = await this.recentHistoryLines(chat, chat.sessionId)
-    if (recent.model !== undefined) chat.model = recent.model
+    if (recent.model !== undefined) {
+      chat.model = recent.model
+      if (recent.model.reasoningEffort !== undefined) chat.reasoningEffort = recent.model.reasoningEffort
+    }
     const lines = ['📜 最近消息：']
     if (recent.entries.length === 0) {
       lines.push('', '（暂无历史）')
@@ -2078,6 +2224,7 @@ class QQBridge {
       `会话：${chat.sessionTitle ?? chat.sessionId}`,
       `状态：${running}${pending}`,
       `模型：${chat.model ? `${chat.model.provider} / ${chat.model.model}` : '未知'}`,
+      `思考等级：${chat.reasoningEffort ?? '(默认)'}`,
     ]
     await this.send(chat, lines.join('\n'))
   }
@@ -2168,6 +2315,14 @@ class QQBridge {
     const chat = this.chatForSession(session?.id)
     if (chat === undefined) return
     if (event === undefined || typeof event !== 'object') return
+    if (event.type === 'request/header') {
+      const config = event.data?.header?.config
+      if (config?.provider && config?.model) {
+        chat.model = { provider: config.provider, model: config.model }
+        chat.reasoningEffort = config.reasoningEffort
+      }
+      return
+    }
     if (event.type === 'session/title') {
       const title = asString(event.data?.title)
       if (title.length > 0) {
@@ -2360,9 +2515,12 @@ class QQBridge {
     if (chat.sessionId === undefined) return '📍 当前未绑定会话'
     const session = truncate(chat.sessionTitle ?? `会话 ${String(chat.sessionId).slice(-6)}`, 24)
     const model = this.options.modelInStatus && chat.model?.model
-      ? ` · 模型：${truncate(chat.model.model, 30)}`
+      ? ` · **模型：${truncate(chat.model.model, 30)}**`
       : ''
-    return `📍 当前会话：${workspace ? `${workspace} / ` : ''}${session}${model}`
+    const reasoning = this.options.modelInStatus && chat.reasoningEffort
+      ? ` · **思考：${truncate(chat.reasoningEffort, 20)}**`
+      : ''
+    return `📍 当前会话：${workspace ? `${workspace} / ` : ''}${session}${model}${reasoning}`
   }
 
   send(chat, text, options = {}) {
