@@ -730,6 +730,99 @@ test('QQ image and file attachments are uploaded and sent with the prompt', asyn
   assert.match(sent.at(-1).text, /已发送 2 个附件/)
 })
 
+test('ask_user_question can be answered from QQ', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent } = harness
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '1')
+  const request = {
+    agent: { id: 's1' },
+    questions: [{
+      id: 'q1',
+      question: '部署到哪个环境？',
+      options: [{ label: 'staging' }, { label: 'production' }],
+    }],
+  }
+  const pending = bridge.answerUserQuestion(request, () => new Promise(() => {}))
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.match(sent.at(-1).text, /部署到哪个环境/)
+  assert.match(sent.at(-1).text, /production/)
+  await bridge.handleMessage(chat, '2')
+  const answer = await pending
+  assert.deepEqual(answer, {
+    answers: [{ id: 'q1', selected: ['production'] }],
+  })
+  assert.equal(chat.menu.mode, 'idle')
+})
+
+test('QQ user questions can go back to the previous question', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent } = harness
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '1')
+  const request = {
+    agent: { id: 's1' },
+    questions: [
+      { id: 'q1', question: '第一题', options: [{ label: 'A' }, { label: 'B' }] },
+      { id: 'q2', question: '第二题', options: [{ label: 'C' }, { label: 'D' }] },
+    ],
+  }
+  const pending = bridge.answerUserQuestion(request, () => new Promise(() => {}))
+  await new Promise((resolve) => setImmediate(resolve))
+  await bridge.handleMessage(chat, '1')
+  assert.match(sent.at(-1).text, /第二题/)
+  const secondButtons = sent.at(-1).options.keyboard.content.rows
+    .flatMap((row) => row.buttons)
+    .map((button) => button.render_data.label)
+  assert.deepEqual(secondButtons, ['上一题', '跳过', '取消'])
+  const secondData = sent.at(-1).options.keyboard.content.rows
+    .flatMap((row) => row.buttons)
+    .map((button) => button.action.data)
+  assert.deepEqual(secondData, ['b', 'skip', 'x'])
+  assert.match(sent.at(-1).text, /qqbot-cmd-input text="1"/)
+  await bridge.handleMessage(chat, 'b')
+  assert.match(sent.at(-1).text, /第一题/)
+  assert.match(sent.at(-1).text, /问题 1\/2/)
+  await bridge.handleMessage(chat, '2')
+  await bridge.handleMessage(chat, '1')
+  const answer = await pending
+  assert.deepEqual(answer, {
+    answers: [
+      { id: 'q1', selected: ['B'] },
+      { id: 'q2', selected: ['C'] },
+    ],
+  })
+})
+
+test('cancelling a QQ question returns cancellation instead of a tool error', async () => {
+  const harness = createHarness()
+  const { bridge, chat } = harness
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '1')
+  const request = {
+    agent: { id: 's1' },
+    questions: [
+      { id: 'q1', question: '第一题', options: [{ label: 'A' }, { label: 'B' }] },
+      { id: 'q2', question: '第二题' },
+    ],
+  }
+  const pending = bridge.answerUserQuestion(request, () => new Promise(() => {}))
+  await new Promise((resolve) => setImmediate(resolve))
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, 'x')
+  const answer = await pending
+  assert.deepEqual(answer, {
+    answers: [
+      { id: 'q1', selected: ['A'] },
+      { id: 'q2', selected: [], custom: '用户取消了本次提问' },
+    ],
+  })
+  assert.equal(chat.menu.mode, 'idle')
+})
+
 test('new session reuses the selected workspace', async () => {
   const harness = createHarness()
   const { bridge, chat, sent } = harness
