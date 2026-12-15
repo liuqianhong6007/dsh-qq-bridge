@@ -246,10 +246,10 @@ test('history returns only the latest four entries without the opening', async (
   const text = sent.at(-1).text
   assert.doesNotMatch(text, /会话开头/)
   assert.doesNotMatch(text, /最早的问题/)
-  assert.doesNotMatch(text, /第三个问题/)
-  assert.match(text, /最早回答/)
+  assert.doesNotMatch(text, /最早回答/)
   assert.match(text, /第二个问题/)
   assert.match(text, /第二回答/)
+  assert.match(text, /第三个问题/)
   assert.match(text, /第三回答/)
 })
 
@@ -331,7 +331,7 @@ test('history keeps final replies and strips internal prompts', async () => {
   const text = sent.at(-1).text
   assert.match(text, /真正的问题/)
   assert.match(text, /最终回答/)
-  assert.doesNotMatch(text, /第二个问题/)
+  assert.match(text, /第二个问题/)
   assert.match(text, /第二回答/)
   assert.doesNotMatch(text, /我先看看/)
   assert.doesNotMatch(text, /system-reminder/)
@@ -517,6 +517,39 @@ test('/newsession can create directly in a named workspace', async () => {
   assert.equal(chat.workspaceId, 'w1')
   assert.equal(chat.sessionId, 's3')
   assert.match(sent.at(-1).text, /已新建会话/)
+})
+
+test('long session history is paginated with /history controls', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent, ctx } = harness
+  const longReply = '很长的历史回答。'.repeat(500)
+  ctx.sessionController.events = async () => ({
+    records: [
+      {
+        type: 'event',
+        event: { type: 'user/message', seq: 0, data: { content: [{ type: 'text', text: '历史问题' }] } },
+      },
+      {
+        type: 'event',
+        event: {
+          type: 'assistant/message',
+          seq: 1,
+          data: { turn: 1, message: { content: [{ type: 'text', text: longReply }] } },
+        },
+      },
+    ],
+  })
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '/use s1')
+  assert.equal(chat.historyState.pages.length > 1, true)
+  const labels = sent.at(-1).options.keyboard.content.rows
+    .flatMap((row) => row.buttons)
+    .map((button) => button.render_data.label)
+  assert.equal(labels.includes('下一页'), true)
+  await bridge.handleMessage(chat, '/history next')
+  assert.match(sent.at(-1).text, /会话历史（2\//)
+  assert.equal(chat.historyState.pages.length > 1, true)
 })
 
 test('new session reuses the selected workspace', async () => {
@@ -856,7 +889,6 @@ test('approval for an unrelated session is passed to the next answerer', async (
 test('normalizeConfig falls back to defaults and environment secret', () => {
   process.env.QQ_BRIDGE_TEST_SECRET = 'from-env'
   const options = normalizeConfig({ appId: 'a', clientSecretEnv: 'QQ_BRIDGE_TEST_SECRET' })
-  assert.equal(options.historyHideLatestUser, true)
   assert.equal(options.persistBindings, true)
   assert.equal(options.diffColors, true)
   assert.equal(options.maxReplyChars, 2000)

@@ -41,6 +41,7 @@ const HELP_TEXT = [
   '/newworkspace（新建工作区） <名称或绝对路径>  新建并进入工作区（仅私聊）',
   '/use（进入） <会话ID>  进入指定会话',
   '/status（状态）       查看当前会话状态',
+  '/history（历史）       分页查看最近会话历史',
   '/change（变更）       查看文件变更树与单个文件差异',
   '/model（模型）        查看/切换当前模型',
   '/stop（停止）         停止当前回合',
@@ -113,7 +114,7 @@ async function nearestExistingPath(target) {
 const INTERNAL_HISTORY_BLOCKS = /<(system-reminder|available_skills|environment_context|runtime-context|time-context)>[\s\S]*?<\/\1>/gi
 
 const BRIDGE_COMMANDS = new Set([
-  'workspace', 'cursession', 'session', 'newsession', 'use', 'resume',
+  'workspace', 'cursession', 'session', 'newsession', 'use', 'resume', 'history',
   'status', 'changes', 'diff', 'stop', 'unbind', 'help', 'whoami', 'newworkspace', 'addworkspace',
   'model', 'models',
   'y', 'yes', 'n', 'no',
@@ -269,7 +270,6 @@ function normalizeConfig(raw) {
     ),
     historyMessages: clampInt(source.historyMessages, 0, 20, 4),
     historyInGroup: source.historyInGroup === true,
-    historyHideLatestUser: source.historyHideLatestUser !== false,
     verboseTools: source.verboseTools === true,
   }
 }
@@ -447,6 +447,7 @@ class QQBridge {
         changeContext: undefined,
         changeArg: '',
         diff: undefined,
+        historyState: undefined,
         menu: { mode: 'idle', workspaceIds: [], sessionIds: [] },
         inbound: undefined,
         sendChain: Promise.resolve(),
@@ -470,6 +471,7 @@ class QQBridge {
     chat.sessionId = String(sessionId)
     chat.sessionTitle = title
     chat.model = this.defaultModelSelection()
+    chat.historyState = undefined
     chat.awaiting = undefined
     chat.buffer = []
     this.bindings.set(chat.sessionId, chat.key)
@@ -481,6 +483,7 @@ class QQBridge {
     chat.sessionId = undefined
     chat.sessionTitle = undefined
     chat.model = undefined
+    chat.historyState = undefined
     chat.awaiting = undefined
     chat.buffer = []
     void this.persistBindings()
@@ -667,6 +670,10 @@ class QQBridge {
         ? `群 OpenID：${chat.scope.groupOpenid}\n你的群成员 OpenID：${chat.scope.memberOpenid ?? '(未知)'}`
         : `你的 OpenID：${chat.scope.openid}`
       await this.send(chat, who)
+      return true
+    }
+    if (firstWord === '/history' || lower === 'history') {
+      await this.handleHistory(chat, rest.trim())
       return true
     }
     if (firstWord === '/session' || lower === 'session' || bare === '会话') {
@@ -1482,12 +1489,6 @@ class QQBridge {
       if (lastAssistantIndex.get(turn) !== index) return
       messages.push({ role: 'assistant', text })
     })
-    if (this.options.historyHideLatestUser) {
-      const userIndexes = messages
-        .map((message, index) => (message.role === 'user' ? index : -1))
-        .filter((index) => index >= 0)
-      if (userIndexes.length > 1) messages.splice(userIndexes[userIndexes.length - 1], 1)
-    }
     return {
       entries: messages.slice(-this.options.historyMessages).map((message) => ({
         role: message.role,
@@ -1590,7 +1591,44 @@ class QQBridge {
       }
     }
     lines.push('', '直接发送文字即可对话。')
-    await this.send(chat, lines.join('\n'), { markdown: true })
+    const pages = splitDiffPages(lines.join('\n'), Math.max(400, this.options.maxReplyChars - 300))
+    chat.historyState = { pages, page: 0 }
+    await this.showHistoryPage(chat, 0)
+  }
+
+  async showHistoryPage(chat, page) {
+    const state = chat.historyState
+    if (state === undefined || state.pages.length === 0) return
+    const index = Math.min(Math.max(page, 0), state.pages.length - 1)
+    state.page = index
+    const total = state.pages.length
+    const controls = []
+    if (index > 0) controls.push({ label: '上一页', data: '/history prev' })
+    if (index < total - 1) controls.push({ label: '下一页', data: '/history next' })
+    const header = total > 1 ? `**📜 会话历史（${index + 1}/${total}）**\n\n` : ''
+    const body = `${header}${state.pages[index]}`
+    if (controls.length > 0) await this.sendMenu(chat, body, [], controls)
+    else await this.send(chat, body, { markdown: true })
+  }
+
+  async handleHistory(chat, action) {
+    const state = chat.historyState
+    if (state === undefined) {
+      await this.send(chat, '当前会话没有可查看的历史。')
+      return
+    }
+    const normalized = action.toLowerCase()
+    if (normalized === 'next' || normalized === '下一页') {
+      if (state.page >= state.pages.length - 1) await this.send(chat, '已经是最后一页。')
+      else await this.showHistoryPage(chat, state.page + 1)
+      return
+    }
+    if (normalized === 'prev' || normalized === '上一页') {
+      if (state.page <= 0) await this.send(chat, '已经是第一页。')
+      else await this.showHistoryPage(chat, state.page - 1)
+      return
+    }
+    await this.showHistoryPage(chat, 0)
   }
 
   async createSession(chat) {

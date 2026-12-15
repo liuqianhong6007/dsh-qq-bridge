@@ -29,5 +29,4 @@
     instanceId: ''
     historyMessages: 4
     historyInGroup: false
-    historyHideLatestUser: true
     verboseTools: false
