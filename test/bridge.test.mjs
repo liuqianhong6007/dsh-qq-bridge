@@ -552,6 +552,30 @@ test('long session history is paginated with /history controls', async () => {
   assert.equal(chat.historyState.pages.length > 1, true)
 })
 
+test('/history refreshes and shows a previously unanswered turn after it is answered', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent, ctx } = harness
+  const user = (text) => ({ type: 'event', event: { type: 'user/message', data: { content: [{ type: 'text', text }] } } })
+  const assistant = (turn, text) => ({
+    type: 'event',
+    event: { type: 'assistant/message', data: { turn, message: { content: [{ type: 'text', text }] } } },
+  })
+  const base = [user('第一个问题'), assistant(1, '第一个回答'), user('第二个问题')]
+  ctx.sessionController.events = async () => ({ records: base })
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '1')
+  assert.doesNotMatch(sent.at(-1).text, /第二个问题/)
+
+  ctx.sessionController.events = async () => ({
+    records: [...base, assistant(2, '第二个回答')],
+  })
+  await bridge.handleMessage(chat, '/history')
+  const text = sent.at(-1).text
+  assert.match(text, /第二个问题/)
+  assert.match(text, /第二个回答/)
+})
+
 test('new session reuses the selected workspace', async () => {
   const harness = createHarness()
   const { bridge, chat, sent } = harness

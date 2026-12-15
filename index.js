@@ -1613,21 +1613,37 @@ class QQBridge {
 
   async handleHistory(chat, action) {
     const state = chat.historyState
-    if (state === undefined) {
-      await this.send(chat, '当前会话没有可查看的历史。')
-      return
-    }
     const normalized = action.toLowerCase()
-    if (normalized === 'next' || normalized === '下一页') {
+    if (state !== undefined && (normalized === 'next' || normalized === '下一页')) {
       if (state.page >= state.pages.length - 1) await this.send(chat, '已经是最后一页。')
       else await this.showHistoryPage(chat, state.page + 1)
       return
     }
-    if (normalized === 'prev' || normalized === '上一页') {
+    if (state !== undefined && (normalized === 'prev' || normalized === '上一页')) {
       if (state.page <= 0) await this.send(chat, '已经是第一页。')
       else await this.showHistoryPage(chat, state.page - 1)
       return
     }
+    await this.refreshHistory(chat)
+  }
+
+  async refreshHistory(chat) {
+    if (chat.sessionId === undefined) {
+      await this.send(chat, '当前没有绑定会话。')
+      return
+    }
+    const recent = await this.recentHistoryLines(chat, chat.sessionId)
+    if (recent.model !== undefined) chat.model = recent.model
+    const lines = ['📜 最近消息：']
+    if (recent.entries.length === 0) {
+      lines.push('', '（暂无历史）')
+    } else {
+      for (const entry of recent.entries) {
+        lines.push('', entry.role === 'user' ? '👤 你' : '🤖 DSH', '', entry.text)
+      }
+    }
+    const pages = splitDiffPages(lines.join('\n'), Math.max(400, this.options.maxReplyChars - 300))
+    chat.historyState = { pages, page: 0 }
     await this.showHistoryPage(chat, 0)
   }
 
@@ -1654,6 +1670,7 @@ class QQBridge {
   }
 
   async prompt(chat, text) {
+    chat.historyState = undefined
     if (chat.sessionId === undefined) {
       await this.showWorkspaces(chat, '请先选择工作区与会话：')
       return
@@ -2254,6 +2271,7 @@ class QQBridge {
 
     if (chat.awaiting === undefined) return
     chat.awaiting = undefined
+    chat.historyState = undefined
     const notice = turnEndNotice(event.data?.reason)
     let text = chat.buffer.join('\n\n').trim()
     chat.buffer = []
