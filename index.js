@@ -1648,21 +1648,59 @@ class QQBridge {
       chat.model = recent.model
       if (recent.model.reasoningEffort !== undefined) chat.reasoningEffort = recent.model.reasoningEffort
     }
-    const lines = [
-      `已进入会话「${truncate(title, 40)}」。`,
-      `**🤖 当前模型：${chat.model ? modelLabel(chat.model) : '未知'}**`,
-      `**🧠 思考等级：${chat.reasoningEffort ?? '默认'}**`,
+    const blocks = [
+      [
+        `已进入会话「${truncate(title, 40)}」。`,
+        `**🤖 当前模型：${chat.model ? modelLabel(chat.model) : '未知'}**`,
+        `**🧠 思考等级：${chat.reasoningEffort ?? '默认'}**`,
+      ].join('\n'),
     ]
     if (recent.entries.length > 0) {
-      lines.push('', '📜 最近消息：')
+      blocks.push('📜 最近消息：')
       for (const entry of recent.entries) {
-        lines.push('', entry.role === 'user' ? '👤 你' : '🤖 DSH', '', entry.text)
+        blocks.push({ label: entry.role === 'user' ? '👤 你' : '🤖 DSH', text: entry.text })
       }
     }
-    lines.push('', '直接发送文字即可对话。')
-    const pages = splitDiffPages(lines.join('\n'), this.historyPageLimit())
-    chat.historyState = { pages, page: 0 }
+    blocks.push('直接发送文字即可对话。')
+    chat.historyState = { pages: this.buildHistoryPages(blocks), page: 0 }
     await this.showHistoryPage(chat, 0)
+  }
+
+  buildHistoryPages(blocks) {
+    const limit = this.historyPageLimit()
+    const pieces = []
+    for (const block of blocks) {
+      if (typeof block === 'string') {
+        if (block.length > limit) pieces.push(...splitDiffPages(block, limit))
+        else if (block.length > 0) pieces.push(block)
+        continue
+      }
+      const label = block.label
+      const full = `${label}\n\n${block.text}`
+      if (full.length <= limit) {
+        pieces.push(full)
+        continue
+      }
+      const chunks = splitDiffPages(block.text, Math.max(200, limit - label.length - 30))
+      chunks.forEach((chunk, index) => {
+        pieces.push(`${label}${index > 0 ? '（续）' : ''}\n\n${chunk}`)
+      })
+    }
+    const pages = []
+    let current = ''
+    for (const piece of pieces) {
+      if (current.length > 0 && current.length + 2 + piece.length > limit) {
+        pages.push(current)
+        current = piece
+      } else {
+        current = current.length > 0 ? `${current}\n\n${piece}` : piece
+      }
+    }
+    if (current.length > 0) pages.push(current)
+    if (pages.length === 0) return ['']
+    return pages.map((page, index) => (
+      index === 0 ? page : page.replace(/(^|\n)(?:👤 你|🤖 DSH(?:（续）)?)\n\n/g, '$1')
+    ))
   }
 
   async showHistoryPage(chat, page) {
@@ -1710,16 +1748,15 @@ class QQBridge {
       chat.model = recent.model
       if (recent.model.reasoningEffort !== undefined) chat.reasoningEffort = recent.model.reasoningEffort
     }
-    const lines = ['📜 最近消息：']
+    const blocks = ['📜 最近消息：']
     if (recent.entries.length === 0) {
-      lines.push('', '（暂无历史）')
+      blocks.push('（暂无历史）')
     } else {
       for (const entry of recent.entries) {
-        lines.push('', entry.role === 'user' ? '👤 你' : '🤖 DSH', '', entry.text)
+        blocks.push({ label: entry.role === 'user' ? '👤 你' : '🤖 DSH', text: entry.text })
       }
     }
-    const pages = splitDiffPages(lines.join('\n'), this.historyPageLimit())
-    chat.historyState = { pages, page: 0 }
+    chat.historyState = { pages: this.buildHistoryPages(blocks), page: 0 }
     await this.showHistoryPage(chat, 0)
   }
 
@@ -1746,7 +1783,6 @@ class QQBridge {
   }
 
   async prompt(chat, text) {
-    chat.historyState = undefined
     if (chat.sessionId === undefined) {
       await this.showWorkspaces(chat, '请先选择工作区与会话：')
       return
@@ -2356,7 +2392,6 @@ class QQBridge {
 
     if (chat.awaiting === undefined) return
     chat.awaiting = undefined
-    chat.historyState = undefined
     const notice = turnEndNotice(event.data?.reason)
     let text = chat.buffer.join('\n\n').trim()
     chat.buffer = []

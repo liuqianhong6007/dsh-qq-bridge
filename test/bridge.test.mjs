@@ -587,6 +587,7 @@ test('long session history is paginated with /history controls', async () => {
     .flatMap((row) => row.buttons)
     .map((button) => button.render_data.label)
   assert.equal(labels.includes('下一页'), true)
+  await bridge.handleMessage(chat, '先问一句')
   const before = sent.length
   await bridge.handleMessage(chat, '/history next')
   assert.equal(sent.slice(before).some((message) => /会话历史（2\//.test(message.text)), true)
