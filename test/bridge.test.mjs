@@ -695,6 +695,41 @@ test('entering a session shows its current model and reasoning effort', async ()
   assert.match(sent.at(-1).text, /思考等级：high/)
 })
 
+test('QQ image and file attachments are uploaded and sent with the prompt', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent, prompts, ctx } = harness
+  const uploads = []
+  ctx.fileUploads = {
+    uploadImageStream: async (request) => {
+      uploads.push({ type: 'image', ...request })
+      return { receiptId: 'image-receipt' }
+    },
+    uploadStream: async (request) => {
+      uploads.push({ type: 'file', ...request })
+      return { receiptId: 'file-receipt' }
+    },
+  }
+  bridge.downloadAttachment = async (attachment) => Buffer.from(`bytes:${attachment.name}`)
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '看看这些', [
+    { url: 'https://example.test/a.png', contentType: 'image/png', name: 'a.png', size: 6 },
+    { url: 'https://example.test/b.pdf', contentType: 'application/pdf', name: 'b.pdf', size: 6 },
+  ])
+  assert.equal(uploads.length, 2)
+  assert.equal(uploads[0].type, 'image')
+  assert.equal(uploads[0].mediaType, 'image/png')
+  assert.equal(uploads[1].type, 'file')
+  const request = prompts.at(-1)
+  assert.deepEqual(request.content[0], { type: 'text', text: '看看这些' })
+  assert.deepEqual(request.content.slice(1), [
+    { type: 'file', receiptId: 'image-receipt' },
+    { type: 'file', receiptId: 'file-receipt' },
+  ])
+  assert.match(sent.at(-1).text, /已发送 2 个附件/)
+})
+
 test('new session reuses the selected workspace', async () => {
   const harness = createHarness()
   const { bridge, chat, sent } = harness

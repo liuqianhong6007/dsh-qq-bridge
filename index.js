@@ -25,7 +25,7 @@ import {
   turnEndNotice,
 } from './lib/format.js'
 
-export const inject = ['sessionController', 'modelController', 'workspaceRegistry']
+export const inject = ['sessionController', 'modelController', 'fileUploads', 'workspaceRegistry']
 
 const PASSIVE_REPLY_LIMIT = 5
 const GROUP_PASSIVE_WINDOW_MS = 5 * 60 * 1000
@@ -215,6 +215,20 @@ function escapeCmdInput(value) {
     .replace(/>/g, '&gt;')
 }
 
+const IMAGE_MEDIA_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif'])
+
+function attachmentImageMediaType(value) {
+  const mediaType = String(value ?? '').split(';')[0].trim().toLowerCase()
+  return IMAGE_MEDIA_TYPES.has(mediaType) ? mediaType : undefined
+}
+
+async function* toAsyncChunks(buffer) {
+  const chunkSize = 64 * 1024
+  for (let offset = 0; offset < buffer.length; offset += chunkSize) {
+    yield buffer.subarray(offset, offset + chunkSize)
+  }
+}
+
 function modelLabel(selection) {
   if (selection === undefined || selection === null || typeof selection.model !== 'string') return '未知'
   return selection.provider ? `${selection.model}（${selection.provider}）` : selection.model
@@ -272,6 +286,7 @@ function normalizeConfig(raw) {
       `qq-bridge-state-${String(source.appId ?? 'default').replace(/[^a-zA-Z0-9._-]/g, '_')}.json`,
     ),
     historyMessages: clampInt(source.historyMessages, 0, 20, 4),
+    maxAttachmentBytes: clampInt(source.maxAttachmentBytes, 1024, 50 * 1024 * 1024, 20 * 1024 * 1024),
     historyInGroup: source.historyInGroup === true,
     verboseTools: source.verboseTools === true,
   }
@@ -552,16 +567,37 @@ class QQBridge {
       windowMs: scope.kind === 'group' ? GROUP_PASSIVE_WINDOW_MS : C2C_PASSIVE_WINDOW_MS,
     }
     const text = asString(payload.content)
-    void this.handleMessage(chat, text)
+    const rawAttachments = Array.isArray(payload.attachments)
+      ? payload.attachments
+      : payload.attachment === undefined ? [] : [payload.attachment]
+    const attachments = rawAttachments
+      .map((item) => ({
+        url: asString(item?.url),
+        contentType: asString(item?.content_type ?? item?.contentType),
+        name: asString(item?.filename ?? item?.name),
+        size: Number.isFinite(Number(item?.size)) ? Number(item.size) : undefined,
+      }))
+      .filter((item) => item.url.length > 0)
+    void this.handleMessage(chat, text, attachments)
   }
 
-  async handleMessage(chat, text) {
+  async handleMessage(chat, text, attachments = []) {
     try {
-      if (text.length === 0) {
+      const files = Array.isArray(attachments) ? attachments : []
+      if (text.length === 0 && files.length === 0) {
         await this.send(chat, '请发送文字消息。')
         return
       }
-      if (await this.handleCommand(chat, text)) return
+      if (text.length > 0 && await this.handleCommand(chat, text)) return
+
+      if (files.length > 0) {
+        if (chat.sessionId === undefined) {
+          await this.showWorkspaces(chat, '请先选择工作区与会话，再发送附件：')
+          return
+        }
+        await this.prompt(chat, text, files)
+        return
+      }
 
       if (chat.menu.mode === 'browse') {
         await this.handleBrowse(chat, text)
@@ -1782,32 +1818,87 @@ class QQBridge {
     }
   }
 
-  async prompt(chat, text) {
+  async prompt(chat, text, attachments = []) {
     if (chat.sessionId === undefined) {
       await this.showWorkspaces(chat, '请先选择工作区与会话：')
       return
     }
     const sessionId = chat.sessionId
     const requestId = `qq-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-    chat.awaiting = { at: Date.now() }
-    chat.buffer = []
     try {
+      const content = []
+      if (text.trim().length > 0) content.push({ type: 'text', text })
+      for (const attachment of attachments) {
+        const receiptId = await this.uploadAttachment(sessionId, attachment)
+        content.push({ type: 'file', receiptId })
+      }
+      if (content.length === 0) {
+        await this.send(chat, '请发送文字消息。')
+        return
+      }
+      chat.awaiting = { at: Date.now() }
+      chat.buffer = []
       await this.ctx.sessionController.prompt(
         {
           requestId,
           sessionId,
           mode: 'queue',
-          content: [{ type: 'text', text }],
+          content,
           clientTimeZone: this.timeZone,
         },
         AbortSignal.timeout(20_000),
       )
-      await this.send(chat, '⏳ 已发送，正在处理…')
+      await this.send(
+        chat,
+        attachments.length > 0
+          ? `⏳ 已发送 ${attachments.length} 个附件，正在处理…`
+          : '⏳ 已发送，正在处理…',
+      )
     } catch (error) {
       chat.awaiting = undefined
       chat.buffer = []
       await this.send(chat, `发送失败：${truncate(errorMessage(error), 300)}`)
     }
+  }
+
+  async downloadAttachment(attachment) {
+    const url = asString(attachment?.url)
+    if (!/^https?:\/\//i.test(url)) throw new Error('附件地址无效')
+    const declared = Number(attachment?.size)
+    if (Number.isFinite(declared) && declared > this.options.maxAttachmentBytes) {
+      throw new Error(`附件超过 ${Math.round(this.options.maxAttachmentBytes / 1024 / 1024)} MB 限制`)
+    }
+    const response = await fetch(url, { signal: AbortSignal.timeout(30_000) })
+    if (!response.ok) throw new Error(`附件下载失败（HTTP ${response.status}）`)
+    const buffer = Buffer.from(await response.arrayBuffer())
+    if (buffer.length > this.options.maxAttachmentBytes) {
+      throw new Error(`附件超过 ${Math.round(this.options.maxAttachmentBytes / 1024 / 1024)} MB 限制`)
+    }
+    return buffer
+  }
+
+  async uploadAttachment(sessionId, attachment) {
+    if (typeof this.ctx.fileUploads?.uploadStream !== 'function') {
+      throw new Error('当前 DSH 不支持附件上传')
+    }
+    const buffer = await this.downloadAttachment(attachment)
+    const name = attachment.name || `附件-${Date.now()}`
+    const mediaType = attachmentImageMediaType(attachment.contentType)
+    if (mediaType !== undefined && typeof this.ctx.fileUploads.uploadImageStream === 'function') {
+      const value = await this.ctx.fileUploads.uploadImageStream({
+        sessionId,
+        data: toAsyncChunks(buffer),
+        mediaType,
+        name,
+      })
+      return value.receiptId
+    }
+    const value = await this.ctx.fileUploads.uploadStream({
+      sessionId,
+      data: toAsyncChunks(buffer),
+      name,
+    })
+    return value.receiptId
   }
 
   async runGit(args, cwd) {

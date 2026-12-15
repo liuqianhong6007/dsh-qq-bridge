@@ -42,6 +42,7 @@ node scripts/check-gateway.mjs <AppID> <ClientSecret>
     allowedGroupOpenids: []
     agentPreset: ''                # 可选，如 standard / ptc
     maxReplyChars: 2000
+    maxAttachmentBytes: 20971520   # 单个 QQ 附件上限（字节），默认 20 MB
     approvalTimeoutMs: 600000
     autoApprove: false
     allowActiveMessages: true
@@ -129,7 +130,7 @@ QQ ↔ DSH 会话绑定会持久化到 stateFile（权限 600），重启后自�
 ## 已知限制
 
 - QQ 平台对**每条用户消息最多允许 5 条被动回复**；群聊被动窗口 5 分钟、私聊 60 分钟。超出窗口或次数后插件会尝试主动消息，而主动消息有严格配额（例如单聊每用户每月 4 条），可能发送失败。长时间任务可能因此丢失最终回复；可发送任意消息再触发。
-- 不支持图片、语音和文件：QQ 附件会被忽略，DSH 的图片输出不会转发。
+- 支持 QQ 入站图片/文件附件：下载后通过 `fileUploads` 上传，并随 prompt 发送给当前会话；单文件上限由 `maxAttachmentBytes` 控制（默认 20 MB）。暂不支持把 DSH 输出中的图片/文件转发回 QQ，也不支持语音。
 - 群聊中同一个群共用一个绑定会话；群内被允许的成员都能切换会话。
 - 只支持官方 QQ 机器人协议；个人 QQ 号通过 NapCat/OneBot 接入不适用。
 - 审批请求只转发到已通过 QQ 绑定的会话；插件会先补上 QQ 的 answerer，再调用 `next()` 把请求交给下游 DSH answerer，所以绑定会话的授权提示会在 QQ 和桌面端同时出现。任一侧先处理都会同步关闭另一侧；未绑定/桌面端创建的会话仍完全由桌面端回答。
