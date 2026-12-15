@@ -562,7 +562,7 @@ test('/newsession can create directly in a named workspace', async () => {
 test('long session history is paginated with /history controls', async () => {
   const harness = createHarness()
   const { bridge, chat, sent, ctx } = harness
-  const longReply = '很长的历史回答。'.repeat(500)
+  const longReply = '很长的历史回答。'.repeat(2000)
   ctx.sessionController.events = async () => ({
     records: [
       {
@@ -587,8 +587,9 @@ test('long session history is paginated with /history controls', async () => {
     .flatMap((row) => row.buttons)
     .map((button) => button.render_data.label)
   assert.equal(labels.includes('下一页'), true)
+  const before = sent.length
   await bridge.handleMessage(chat, '/history next')
-  assert.match(sent.at(-1).text, /会话历史（2\//)
+  assert.equal(sent.slice(before).some((message) => /会话历史（2\//.test(message.text)), true)
   assert.equal(chat.historyState.pages.length > 1, true)
 })
 

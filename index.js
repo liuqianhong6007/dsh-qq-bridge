@@ -1660,7 +1660,7 @@ class QQBridge {
       }
     }
     lines.push('', '直接发送文字即可对话。')
-    const pages = splitDiffPages(lines.join('\n'), Math.max(400, this.options.maxReplyChars - 300))
+    const pages = splitDiffPages(lines.join('\n'), this.historyPageLimit())
     chat.historyState = { pages, page: 0 }
     await this.showHistoryPage(chat, 0)
   }
@@ -1696,6 +1696,10 @@ class QQBridge {
     await this.refreshHistory(chat)
   }
 
+  historyPageLimit() {
+    return Math.max(400, this.options.maxReplyChars * MAX_SEND_PARTS - 200)
+  }
+
   async refreshHistory(chat) {
     if (chat.sessionId === undefined) {
       await this.send(chat, '当前没有绑定会话。')
@@ -1714,7 +1718,7 @@ class QQBridge {
         lines.push('', entry.role === 'user' ? '👤 你' : '🤖 DSH', '', entry.text)
       }
     }
-    const pages = splitDiffPages(lines.join('\n'), Math.max(400, this.options.maxReplyChars - 300))
+    const pages = splitDiffPages(lines.join('\n'), this.historyPageLimit())
     chat.historyState = { pages, page: 0 }
     await this.showHistoryPage(chat, 0)
   }
@@ -2547,7 +2551,8 @@ class QQBridge {
       if (index === count - 1 && omitted > 0) {
         part += `\n…（内容较长，已省略 ${omitted} 段）`
       }
-      await this.deliverOne(chat, part, options)
+      const partOptions = index === count - 1 ? options : { ...options, keyboard: undefined }
+      await this.deliverOne(chat, part, partOptions)
     }
   }
 

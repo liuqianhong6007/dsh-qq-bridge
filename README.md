@@ -77,7 +77,7 @@ node scripts/check-gateway.mjs <AppID> <ClientSecret>
 - `bottomMenu` 控制单聊底部自定义菜单，放最常用的「会话 / 变更 / 模型 / 思考 / 解除绑定」；`commandPanel` 控制指令面板（它也是输入 `/` 时快捷指令和群聊面板的数据源），C2C 与群聊的指令面板名称使用英文命令：workspace/session/newsession/newworkspace/status/change/model/thinking/help/unbind，描述用中文。工作区菜单的键盘不再放“新建工作区”，统一走面板快捷指令或 `/newworkspace`；退出会话也在面板里，或直接 `/unbind`。
 - `workspaceCreate` 控制私聊里的 `/newworkspace`：不带参数时打开**目录浏览器**；只写名称时在 `workspaceRoot` 下创建；写绝对路径时必须位于 `workspaceRoot` 之内（含符号链接逃逸检查），否则拒绝。目录不存在时会递归创建，然后在 DSH 中注册并进入该工作区；群聊中被拒绝。`workspaceRoot` 支持 `~/...`，留空时默认 `~/projects`。
 - `instanceLock: true`（默认）会按 AppID 在 `lockDir`（默认 `~/.dsh/qq-bridge-locks`）下加本机锁，同一台机器重复启动同一个机器人会拒绝连接，死进程的锁会自动清理。它**不跨机器协调**；跨环境请为每个环境使用不同的机器人，或把 `lockDir` 指向共享文件系统（共享盘/同步盘不作为强保证）。
-- `historyMessages`（默认 4）会在选中现有会话时只读取最近 4 条 user/assistant 消息；不返回会话开头；只保留每轮最后一条助手回复；最新一条还没有助手回复的用户消息不会回放，已回答的用户提问都会保留；过滤插件命令、`<system-reminder>` 和 `Time sampled...` 等运行时上下文行；历史消息不截断，始终按 Markdown 渲染；`/history` 会重新读取会话，所以未回答的提问在被回答后会出现；超出单条消息长度时用 `/history` 分页（也可用历史消息底部的上一页/下一页按钮）；`historyInGroup` 默认 `false`，群聊不展示历史，避免把私聊上下文发到群里。进入会话后的第一条消息会显示当前模型和思考等级。
+- `historyMessages`（默认 4）会在选中现有会话时只读取最近 4 条 user/assistant 消息；不返回会话开头；只保留每轮最后一条助手回复；最新一条还没有助手回复的用户消息不会回放，已回答的用户提问都会保留；过滤插件命令、`<system-reminder>` 和 `Time sampled...` 等运行时上下文行；历史消息不截断，始终按 Markdown 渲染；`/history` 会重新读取会话，所以未回答的提问在被回答后会出现；历史页会先用满 5 条被动回复（约 `5 × maxReplyChars`），超过后才出现下一页（也可用历史消息底部的上一页/下一页按钮）；`historyInGroup` 默认 `false`，群聊不展示历史，避免把私聊上下文发到群里。进入会话后的第一条消息会显示当前模型和思考等级。
 - `statusLine: true`（默认）只会让**助手回复**以 `📍 当前会话：工作区 / 会话` 开头；`modelInStatus: true` 会在后面追加 `· 模型：...`。未绑定时显示 `📍 当前未绑定会话`，会话标题/模型更新后自动跟随。菜单、确认和审批提示不带这一行。两者都可关闭。
 
 ## 新环境部署
