@@ -268,6 +268,25 @@ function modelLabel(selection) {
   return selection.provider ? `${selection.model}（${selection.provider}）` : selection.model
 }
 
+function resolveSessionDirectory(item, workspace) {
+  const projected = item?.projections?.values?.workingDirectory
+  if (typeof projected === 'string' && projected.trim().length > 0) return projected.trim()
+  const headerCwd = item?.cwd
+  if (typeof headerCwd === 'string' && headerCwd.trim().length > 0) return headerCwd.trim()
+  const workspacePath = workspace?.path
+  if (typeof workspacePath === 'string' && workspacePath.trim().length > 0) return workspacePath.trim()
+  return ''
+}
+
+function parseCurrentBranch(status) {
+  const firstLine = String(status ?? '').split(/\r?\n/)[0]?.trim() ?? ''
+  if (!firstLine.startsWith('## ')) return ''
+  const summary = firstLine.slice(3).trim()
+  if (summary.length === 0 || /^HEAD(?: |$)/.test(summary)) return ''
+  const unborn = summary.match(/^(?:No commits yet on|Initial commit on) (.+)$/)
+  return unborn !== null ? unborn[1] : summary
+}
+
 function stringList(value) {
   if (!Array.isArray(value)) return []
   return value.map((item) => asString(String(item ?? ''))).filter((item) => item.length > 0)
@@ -1721,17 +1740,24 @@ class QQBridge {
     this.bindSession(chat, sessionId, title)
     chat.menu = { mode: 'idle', workspaceIds: [], sessionIds: [] }
     chat.sessionPageState = undefined
-    const recent = await this.recentHistoryLines(chat, sessionId)
+    const directory = resolveSessionDirectory(found, workspace)
+    const [recent, branch] = await Promise.all([
+      this.recentHistoryLines(chat, sessionId),
+      this.currentBranch(directory),
+    ])
     if (recent.model !== undefined) {
       chat.model = recent.model
       if (recent.model.reasoningEffort !== undefined) chat.reasoningEffort = recent.model.reasoningEffort
     }
+    const entryLines = [
+      `已进入会话「${truncate(title, 40)}」。`,
+      `**🤖 当前模型：${chat.model ? modelLabel(chat.model) : '未知'}**`,
+      `**🧠 思考等级：${chat.reasoningEffort ?? '默认'}**`,
+    ]
+    if (directory.length > 0) entryLines.push(`**📁 当前目录：${directory}**`)
+    if (branch.length > 0) entryLines.push(`**🌿 当前分支：${branch}**`)
     const blocks = [
-      [
-        `已进入会话「${truncate(title, 40)}」。`,
-        `**🤖 当前模型：${chat.model ? modelLabel(chat.model) : '未知'}**`,
-        `**🧠 思考等级：${chat.reasoningEffort ?? '默认'}**`,
-      ].join('\n'),
+      entryLines.join('\n'),
     ]
     if (recent.entries.length > 0) {
       blocks.push('📜 最近消息：')
@@ -1851,9 +1877,16 @@ class QQBridge {
       this.bindSession(chat, sessionId, '新会话')
       chat.model = this.defaultModelSelection()
       chat.menu = { mode: 'idle', workspaceIds: [], sessionIds: [] }
+      const workspace = this.ctx.workspaceRegistry.get(chat.workspaceId)
+      const directory = resolveSessionDirectory(undefined, workspace)
+      const branch = await this.currentBranch(directory)
+      const entryLines = ['已新建会话。']
+      if (directory.length > 0) entryLines.push(`**📁 当前目录：${directory}**`)
+      if (branch.length > 0) entryLines.push(`**🌿 当前分支：${branch}**`)
+      entryLines.push('直接发送文字开始对话。')
       await this.send(
         chat,
-        '已新建会话。\n直接发送文字开始对话。',
+        entryLines.join('\n'),
       )
     } catch (error) {
       await this.send(chat, `新建会话失败：${truncate(errorMessage(error), 300)}`)
@@ -1951,6 +1984,15 @@ class QQBridge {
       windowsHide: true,
     })
     return stdout
+  }
+
+  async currentBranch(cwd) {
+    if (typeof cwd !== 'string' || cwd.length === 0) return ''
+    try {
+      return parseCurrentBranch(await this.runGit(['status', '--short', '--branch'], cwd))
+    } catch {
+      return ''
+    }
   }
 
   async discoverRepos(root, depth = 0, seen = new Set()) {
@@ -2379,11 +2421,23 @@ class QQBridge {
       await this.send(chat, '当前没有绑定会话。')
       return
     }
+    // Use the session list summary for the effective working directory and
+    // fall back to the workspace root, matching session entry.
+    const sessionId = chat.sessionId
+    let found
+    try {
+      const value = await this.ctx.sessionController.list({}, AbortSignal.timeout(20_000))
+      found = (value?.items ?? []).find((item) => String(item.sessionId) === String(sessionId))
+    } catch {
+      found = undefined
+    }
+    const workspace = this.ctx.workspaceRegistry.get(chat.workspaceId) ?? this.workspaceForSession(sessionId)
+    const directory = resolveSessionDirectory(found, workspace)
     let running = '未知'
     let pending = ''
     try {
       const state = await this.ctx.sessionController.state(
-        { sessionId: chat.sessionId },
+        { sessionId },
         AbortSignal.timeout(10_000),
       )
       running = state?.running === true ? '运行中' : '空闲'
@@ -2393,13 +2447,16 @@ class QQBridge {
     } catch {
       // keep "未知"
     }
+    const branch = await this.currentBranch(directory)
     const lines = [
-      `工作区：${chat.workspaceTitle ?? '(未选择)'}`,
-      `会话：${chat.sessionTitle ?? chat.sessionId}`,
-      `状态：${running}${pending}`,
-      `模型：${chat.model ? `${chat.model.provider} / ${chat.model.model}` : '未知'}`,
-      `思考等级：${chat.reasoningEffort ?? '(默认)'}`,
+      `📁 工作区：${chat.workspaceTitle ?? '(未选择)'}`,
+      `💬 会话：${chat.sessionTitle ?? chat.sessionId}`,
+      `${running === '运行中' ? '🟢' : running === '空闲' ? '⚪' : '❔'} 状态：${running}${pending}`,
+      `🤖 模型：${chat.model ? `${chat.model.provider} / ${chat.model.model}` : '未知'}`,
+      `🧠 思考等级：${chat.reasoningEffort ?? '(默认)'}`,
     ]
+    if (directory.length > 0) lines.push(`📂 当前目录：${directory}`)
+    if (branch.length > 0) lines.push(`🌿 当前分支：${branch}`)
     await this.send(chat, lines.join('\n'))
   }
 

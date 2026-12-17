@@ -645,6 +645,58 @@ test('reasoning command lists and switches thinking levels', async () => {
   assert.match(sent.at(-1).text, /思考等级：high/)
 })
 
+test('/status shows the current directory and branch with icons', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent, workspace } = harness
+  workspace.path = '/tmp/status-repo'
+  const calls = []
+  bridge.runGit = async (args, cwd) => {
+    calls.push({ args, cwd })
+    return '## feature/status...origin/feature/status\n M index.js\n'
+  }
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '/status')
+  const text = sent.at(-1).text
+  assert.match(text, /💬 会话：修登录/)
+  assert.match(text, /⚪ 状态：空闲/)
+  assert.match(text, /🤖 模型：p \/ m/)
+  assert.match(text, /🧠 思考等级：/)
+  assert.match(text, /📂 当前目录：\/tmp\/status-repo/)
+  assert.match(text, /🌿 当前分支：feature\/status\.\.\.origin\/feature\/status/)
+  assert.deepEqual(calls.at(-1), { args: ['status', '--short', '--branch'], cwd: '/tmp/status-repo' })
+})
+
+test('/status prefers the session working directory and omits missing branch', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent, ctx, sessions, workspace } = harness
+  workspace.path = '/tmp/status-workspace'
+  ctx.sessionController.list = async () => ({ items: [{
+    ...sessions[0],
+    cwd: '/tmp/status-original',
+    projections: { values: { title: '修登录', workingDirectory: '/tmp/status-worktree' } },
+  }] })
+  let seenCwd
+  bridge.runGit = async (args, cwd) => {
+    seenCwd = cwd
+    return '## HEAD (no branch)\n'
+  }
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '/status')
+  const text = sent.at(-1).text
+  assert.match(text, /📂 当前目录：\/tmp\/status-worktree/)
+  assert.doesNotMatch(text, /当前分支/)
+  assert.equal(seenCwd, '/tmp/status-worktree')
+
+  bridge.runGit = async () => { throw new Error('not a git repository') }
+  await bridge.handleMessage(chat, '/状态')
+  assert.match(sent.at(-1).text, /📂 当前目录：\/tmp\/status-worktree/)
+  assert.doesNotMatch(sent.at(-1).text, /当前分支/)
+})
+
 test('model catalog can come from modelController', async () => {
   const harness = createHarness()
   const { bridge, chat, sent, ctx } = harness
@@ -693,6 +745,85 @@ test('entering a session shows its current model and reasoning effort', async ()
   await bridge.handleMessage(chat, '1')
   assert.match(sent.at(-1).text, /模型：m（p）/)
   assert.match(sent.at(-1).text, /思考等级：high/)
+})
+
+test('entering a session shows its directory and current branch', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent, workspace } = harness
+  workspace.path = '/tmp/misc-repo'
+  const calls = []
+  bridge.runGit = async (args, cwd) => {
+    calls.push({ args, cwd })
+    return '## feature/login...origin/feature/login [ahead 1]\n M index.js\n'
+  }
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '1')
+  const text = sent.at(-1).text
+  assert.match(text, /\*\*📁 当前目录：\/tmp\/misc-repo\*\*/)
+  assert.match(text, /\*\*🌿 当前分支：feature\/login\.\.\.origin\/feature\/login \[ahead 1\]\*\*/)
+  assert.deepEqual(calls, [{ args: ['status', '--short', '--branch'], cwd: '/tmp/misc-repo' }])
+})
+
+test('session entry prefers the session working directory over the workspace root', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent, ctx, sessions } = harness
+  const worktree = {
+    ...sessions[0],
+    cwd: '/tmp/misc-repo',
+    projections: { values: { title: '修登录', workingDirectory: '/tmp/misc-worktree' } },
+  }
+  ctx.sessionController.list = async () => ({ items: [worktree, sessions[1]] })
+  bridge.runGit = async (args, cwd) => {
+    assert.deepEqual(args, ['status', '--short', '--branch'])
+    assert.equal(cwd, '/tmp/misc-worktree')
+    return '## main\n'
+  }
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '1')
+  const text = sent.at(-1).text
+  assert.match(text, /📁 当前目录：\/tmp\/misc-worktree/)
+  assert.match(text, /🌿 当前分支：main/)
+})
+
+test('session entry omits the branch outside git and on a detached HEAD', async () => {
+  const plain = createHarness()
+  plain.bridge.runGit = async () => {
+    throw new Error('fatal: not a git repository (or any of the parent directories): .git')
+  }
+  await plain.bridge.handleMessage(plain.chat, 'hi')
+  await plain.bridge.handleMessage(plain.chat, '1')
+  await plain.bridge.handleMessage(plain.chat, '1')
+  assert.match(plain.sent.at(-1).text, /📁 当前目录：\/tmp\/misc/)
+  assert.doesNotMatch(plain.sent.at(-1).text, /当前分支/)
+
+  const detached = createHarness()
+  detached.bridge.runGit = async () => '## HEAD (no branch)\n'
+  await detached.bridge.handleMessage(detached.chat, 'hi')
+  await detached.bridge.handleMessage(detached.chat, '1')
+  await detached.bridge.handleMessage(detached.chat, '1')
+  assert.match(detached.sent.at(-1).text, /📁 当前目录：\/tmp\/misc/)
+  assert.doesNotMatch(detached.sent.at(-1).text, /当前分支/)
+})
+
+test('creating a session shows the workspace directory and current branch', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent, workspace } = harness
+  workspace.path = '/tmp/fresh-repo'
+  const calls = []
+  bridge.runGit = async (args, cwd) => {
+    calls.push({ args, cwd })
+    return '## No commits yet on main\n'
+  }
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '/newsession misc')
+  const text = sent.at(-1).text
+  assert.match(text, /已新建会话/)
+  assert.match(text, /📁 当前目录：\/tmp\/fresh-repo/)
+  assert.match(text, /🌿 当前分支：main/)
+  assert.deepEqual(calls, [{ args: ['status', '--short', '--branch'], cwd: '/tmp/fresh-repo' }])
 })
 
 test('QQ image and file attachments are uploaded and sent with the prompt', async () => {
