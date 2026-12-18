@@ -408,7 +408,7 @@ test('model command lists and switches the current model', async () => {
 
   await bridge.handleMessage(chat, '/model')
   assert.equal(chat.menu.mode, 'models')
-  assert.match(sent.at(-1).text, /当前模型：m/)
+  assert.match(sent.at(-1).text, /Model M（Provider P） ✅/)
   assert.match(sent.at(-1).text, /Model M2/)
   assert.match(sent.at(-1).text, /qqbot-cmd-input/)
   assert.match(sent.at(-1).text, /\/model p\/m2/)
@@ -636,7 +636,7 @@ test('reasoning command lists and switches thinking levels', async () => {
   await bridge.handleMessage(chat, '1')
   await bridge.handleMessage(chat, '1')
   await bridge.handleMessage(chat, '/thinking')
-  assert.match(sent.at(-1).text, /当前思考等级：Medium/)
+  assert.match(sent.at(-1).text, /Medium ✅/)
   assert.match(sent.at(-1).text, /\/thinking high/)
   await bridge.handleMessage(chat, '/thinking high')
   assert.equal(selected.reasoningEffort, 'high')
@@ -722,7 +722,6 @@ test('model catalog can come from modelController', async () => {
   await bridge.handleMessage(chat, '1')
   await bridge.handleMessage(chat, '1')
   await bridge.handleMessage(chat, '/thinking')
-  assert.match(sent.at(-1).text, /当前思考等级：medium/)
   assert.match(sent.at(-1).text, /\/thinking high/)
 })
 
@@ -1079,12 +1078,39 @@ test('permission command lists and switches permission presets', async () => {
   await bridge.handleMessage(chat, '1')
   await bridge.handleMessage(chat, '1')
   await bridge.handleMessage(chat, '/permission')
-  assert.match(sent.at(-1).text, /当前权限预设：工作区内修改（workspace-write）/)
+  assert.match(sent.at(-1).text, /工作区内修改 ✅/)
+  assert.doesNotMatch(sent.at(-1).text, /当前权限预设/)
   assert.match(sent.at(-1).text, /\/permission danger-full-access/)
   await bridge.handleMessage(chat, '/permission danger-full-access')
   assert.equal(calls.length, 1)
   assert.equal(calls[0].preset, 'danger-full-access')
   assert.match(sent.at(-1).text, /已切换权限预设为 完全权限（danger-full-access）/)
+})
+
+test('workspace session list marks the current session after choosing a workspace', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent } = harness
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '1')
+  assert.equal(chat.sessionId, 's1')
+  await bridge.handleMessage(chat, '/session')
+  await bridge.handleMessage(chat, '1')
+  assert.equal(chat.sessionId, undefined)
+  assert.match(sent.at(-1).text, /💬 修登录[^\n]*✅/)
+})
+
+test('workspace list only marks the workspace of the bound session', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent } = harness
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '/workspace')
+  assert.match(sent.at(-1).text, /📁 misc[^\n]*✅/)
+  await bridge.handleMessage(chat, '/unbind')
+  await bridge.handleMessage(chat, '/workspace')
+  assert.doesNotMatch(sent.at(-1).text, /✅/)
 })
 
 test('new session reuses the selected workspace', async () => {
