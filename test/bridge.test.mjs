@@ -1018,6 +1018,75 @@ test('history can load older messages with the older button', async () => {
   assert.equal(olderLabels.includes('较新'), true)
 })
 
+test('/status shows the permission preset', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent, ctx } = harness
+  ctx.sessionController.list = async () => ({
+    items: [{
+      sessionId: 's1',
+      updatedAt: Date.now(),
+      running: false,
+      blank: false,
+      projections: {
+        values: {
+          title: '权限测试',
+          permissions: { currentValue: 'workspace-write' },
+          approvalState: { policy: 'never', turnOpen: false },
+        },
+      },
+    }],
+  })
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '1')
+  assert.match(sent.at(-1).text, /权限预设：workspace-write/)
+  assert.doesNotMatch(sent.at(-1).text, /审核策略/)
+  await bridge.handleMessage(chat, '/status')
+  assert.match(sent.at(-1).text, /权限预设：workspace-write/)
+  assert.doesNotMatch(sent.at(-1).text, /审核策略/)
+})
+
+test('permission command lists and switches permission presets', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent, ctx } = harness
+  const calls = []
+  const catalog = {
+    options: [
+      { value: 'workspace-write', name: '工作区内修改' },
+      { value: 'danger-full-access', name: '完全权限' },
+    ],
+    defaultPreset: 'workspace-write',
+  }
+  const permissionPresets = {
+    catalog: async () => catalog,
+    setPreset: async (request) => {
+      calls.push(request)
+      return { currentValue: request.preset }
+    },
+  }
+  const originalGet = ctx.get
+  ctx.get = (name) => (name === 'permissionPresets' ? permissionPresets : originalGet(name))
+  ctx.sessionController.list = async () => ({
+    items: [{
+      sessionId: 's1',
+      updatedAt: Date.now(),
+      running: false,
+      blank: false,
+      projections: { values: { title: '权限测试', permissions: { currentValue: 'workspace-write' } } },
+    }],
+  })
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '/permission')
+  assert.match(sent.at(-1).text, /当前权限预设：工作区内修改（workspace-write）/)
+  assert.match(sent.at(-1).text, /\/permission danger-full-access/)
+  await bridge.handleMessage(chat, '/permission danger-full-access')
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].preset, 'danger-full-access')
+  assert.match(sent.at(-1).text, /已切换权限预设为 完全权限（danger-full-access）/)
+})
+
 test('new session reuses the selected workspace', async () => {
   const harness = createHarness()
   const { bridge, chat, sent } = harness
