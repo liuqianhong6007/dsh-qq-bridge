@@ -406,7 +406,7 @@ test('model command lists and switches the current model', async () => {
   await bridge.handleMessage(chat, '1')
   await bridge.handleMessage(chat, '1')
 
-  await bridge.handleMessage(chat, '/模型')
+  await bridge.handleMessage(chat, '/model')
   assert.equal(chat.menu.mode, 'models')
   assert.match(sent.at(-1).text, /当前模型：m/)
   assert.match(sent.at(-1).text, /Model M2/)
@@ -692,7 +692,7 @@ test('/status prefers the session working directory and omits missing branch', a
   assert.equal(seenCwd, '/tmp/status-worktree')
 
   bridge.runGit = async () => { throw new Error('not a git repository') }
-  await bridge.handleMessage(chat, '/状态')
+  await bridge.handleMessage(chat, '/status')
   assert.match(sent.at(-1).text, /📂 当前目录：\/tmp\/status-worktree/)
   assert.doesNotMatch(sent.at(-1).text, /当前分支/)
 })
@@ -952,6 +952,30 @@ test('cancelling a QQ question returns cancellation instead of a tool error', as
     ],
   })
   assert.equal(chat.menu.mode, 'idle')
+})
+
+test('unknown slash commands are not sent to the session', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent, prompts } = harness
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '1')
+  const before = prompts.length
+  await bridge.handleMessage(chat, '/sessions')
+  assert.equal(prompts.length, before)
+  assert.match(sent.at(-1).text, /未知命令/)
+})
+
+test('stale menu button values are not sent to the session', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent, prompts } = harness
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '1')
+  const before = prompts.length
+  await bridge.handleMessage(chat, 'skip')
+  assert.equal(prompts.length, before)
+  assert.match(sent.at(-1).text, /按钮已失效/)
 })
 
 test('new session reuses the selected workspace', async () => {
@@ -1355,24 +1379,17 @@ test('the status header can be disabled by config', async () => {
   assert.doesNotMatch(sent.at(-1).text, /^📍/)
 })
 
-test('slash-prefixed Chinese quick commands are recognized', async () => {
+test('Chinese command aliases are rejected', async () => {
   const harness = createHarness()
-  const { bridge, chat, sent } = harness
-
+  const { bridge, chat, sent, prompts } = harness
+  const before = prompts.length
   await bridge.handleMessage(chat, '/工作区')
-  assert.match(sent.at(-1).text, /选择工作区/)
-
-  await bridge.handleMessage(chat, '1')
-  await bridge.handleMessage(chat, '/会话')
-  assert.match(sent.at(-1).text, /选择工作区查看会话/)
-
-  await bridge.handleMessage(chat, '1')
-  await bridge.handleMessage(chat, '1')
+  assert.match(sent.at(-1).text, /未知命令/)
   await bridge.handleMessage(chat, '/状态')
-  assert.match(sent.at(-1).text, /状态：空闲/)
-
+  assert.match(sent.at(-1).text, /未知命令/)
   await bridge.handleMessage(chat, '/帮助')
-  assert.match(sent.at(-1).text, /DSH QQ 桥使用说明/)
+  assert.match(sent.at(-1).text, /未知命令/)
+  assert.equal(prompts.length, before)
 })
 
 test('the /workspace alias lists workspaces and accepts a name', async () => {
@@ -1418,7 +1435,7 @@ test('slash-prefixed Chinese exit command unbinds the session', async () => {
   await bridge.handleMessage(chat, '1')
   await bridge.handleMessage(chat, '1')
   assert.equal(chat.sessionId, 's1')
-  await bridge.handleMessage(chat, '/退出会话')
+  await bridge.handleMessage(chat, '/unbind')
   assert.equal(chat.sessionId, undefined)
 })
 
@@ -1474,7 +1491,7 @@ test('the new-workspace quick command opens the directory browser', async () => 
   const harness = createHarness({ config: { workspaceRoot: root } })
   const { bridge, chat, sent } = harness
   try {
-    await bridge.handleMessage(chat, '/新建工作区')
+    await bridge.handleMessage(chat, '/newworkspace')
     assert.equal(chat.menu.mode, 'browse')
     assert.match(sent.at(-1).text, /根目录：/)
     assert.match(sent.at(-1).text, /qqbot-cmd-input/)
@@ -1500,7 +1517,7 @@ test('the browser navigates and creates a subdirectory by name', async () => {
     id === 'w1' ? workspace : id === 'w7' ? created : undefined
   )
   try {
-    await bridge.handleMessage(chat, '/新建工作区')
+    await bridge.handleMessage(chat, '/newworkspace')
     assert.match(sent.at(-1).text, /alpha/)
     await bridge.handleMessage(chat, '1')
     assert.equal(chat.browse.path, await fsp.realpath(path.join(root, 'alpha')))

@@ -111,7 +111,7 @@ node scripts/check-gateway.mjs <AppID> <ClientSecret>
 | `/help`（帮助） | 命令帮助 |
 | `/y`、`/n` | 允许一次 / 拒绝待审批的工具调用 |
 
-面板/快捷指令的标签是中文，命令提示写成 `/command（中文）`，两者可对照；面板描述里也带英文命令。
+面板/快捷指令的标签是中文，命令提示写成 `/command（中文）`，两者可对照；面板描述里也带英文命令。命令只接受英文，中文命令别名（如 `/帮助`、`/状态`、`/工作区`、`/退出会话`）不再识别。
 
 QQ ↔ DSH 会话绑定会持久化到 stateFile（权限 600），重启后自动恢复；已归档或不存在的会话会被丢弃。
 
@@ -123,6 +123,7 @@ QQ ↔ DSH 会话绑定会持久化到 stateFile（权限 600），重启后自�
 
 - 插件从 `https://bots.qq.com/app/getAppAccessToken` 获取 AccessToken（约 2 小时有效，提前刷新）。
 - 连接 `wss://api.bot.qq.com/websocket/`，订阅 `GROUP_AND_C2C_EVENT`（`1 << 25`），处理后自动心跳与断线 Resume。
+- 未识别的 `/` 开头命令不会发送到会话，只提示「未知命令」；菜单/问题按钮的裸数据（如 `b`、`x`、`skip`、`next`、`0`）在菜单结束后也不会再发给模型，避免旧按钮被当成对话。
 - 收到的 QQ 消息通过 `sessionController.prompt` 进入所选 DSH 会话；助手在 `turn/end` 时的文本通过 QQ 消息接口回传。
 - 工具审批通过 `approval/request` 事件同时转发到 QQ 和 DSH GUI，等待任一侧回复；超时按“不可用”处理（工具被拒绝）。
 - **数据会发送到腾讯 QQ 平台**：你在 QQ 中输入的内容会进入 DSH 会话，DSH 的助手回复会发回 QQ。请按自己的数据敏感度使用。

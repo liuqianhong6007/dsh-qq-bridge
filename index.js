@@ -121,9 +121,6 @@ const BRIDGE_COMMANDS = new Set([
   'status', 'changes', 'diff', 'stop', 'unbind', 'help', 'whoami', 'newworkspace', 'addworkspace',
   'model', 'models',
   'y', 'yes', 'n', 'no',
-  '工作区', '工作区列表', '会话', '会话列表', '列表',
-  '新建', '新会话', '新建会话', '状态', '停止', '结束', '退出', '帮助',
-  '我是谁', '新建工作区', '添加工作区', '模型', '切换模型', '变更', '文件变更', '同意', '允许', '拒绝', '不同意',
 ])
 
 const INTERNAL_HISTORY_LINE_PREFIXES = [
@@ -148,6 +145,8 @@ function cleanHistoryUserText(value) {
     .join('\n')
     .trim()
 }
+
+const STALE_CONTROL_TOKENS = new Set(['b', 'x', 'skip', 'next', 'prev', '0'])
 
 function isBridgeCommand(value) {
   const first = String(value ?? '').trim().split(/\s+/)[0]?.toLowerCase()
@@ -645,6 +644,10 @@ class QQBridge {
         return
       }
       if (text.length > 0 && await this.handleCommand(chat, text)) return
+      if (/^[\/／]/.test(text) && chat.menu.mode !== 'question') {
+        await this.send(chat, '未知命令，发送 /help 查看可用命令。')
+        return
+      }
 
       if (files.length > 0) {
         if (chat.sessionId === undefined) {
@@ -686,7 +689,7 @@ class QQBridge {
       }
 
       if (chat.menu.mode === 'new-session') {
-        if (text === 'x' || text === 'X' || text === '取消' || text === 'b' || text === 'B' || text === '返回') {
+        if (text === 'x' || text === 'X' || text === 'b' || text === 'B') {
           chat.menu = { mode: 'idle', workspaceIds: [], sessionIds: [] }
           await this.send(chat, '已取消新建会话。')
           return
@@ -717,23 +720,23 @@ class QQBridge {
 
       if (chat.menu.mode === 'sessions') {
         const state = chat.sessionPageState
-        if ((text.toLowerCase() === 'next' || text === '下一页') && state !== undefined) {
+        if (text.toLowerCase() === 'next' && state !== undefined) {
           const pages = Math.ceil(state.choices.length / 10)
           if (state.page >= pages - 1) await this.send(chat, '已经是最后一页。')
           else await this.renderWorkspaceSessionsPage(chat, state.page + 1)
           return
         }
-        if ((text.toLowerCase() === 'prev' || text === '上一页') && state !== undefined) {
+        if (text.toLowerCase() === 'prev' && state !== undefined) {
           if (state.page <= 0) await this.send(chat, '已经是第一页。')
           else await this.renderWorkspaceSessionsPage(chat, state.page - 1)
           return
         }
-        if (text === '0' || text === 'n' || text === 'N' || text === '新建' || text === '新会话') {
+        if (text === '0' || text === 'n' || text === 'N') {
           chat.sessionPageState = undefined
           await this.showNewSessionWorkspaces(chat)
           return
         }
-        if (text === 'b' || text === 'B' || text === '返回') {
+        if (text === 'b' || text === 'B') {
           chat.sessionPageState = undefined
           await this.showWorkspaces(chat)
           return
@@ -752,6 +755,11 @@ class QQBridge {
         return
       }
 
+      if (STALE_CONTROL_TOKENS.has(text.trim().toLowerCase())) {
+        await this.send(chat, '该按钮已失效。')
+        return
+      }
+
       await this.prompt(chat, text)
     } catch (error) {
       this.log('error', `handleMessage failed: ${errorMessage(error)}`)
@@ -764,19 +772,17 @@ class QQBridge {
     const lower = text.toLowerCase()
     const firstWord = lower.split(/\s+/)[0]
     const rest = text.slice(firstWord.length).trim()
-    const bare = text.replace(/^[／/]/, '')
 
-    if (firstWord === '/help' || lower === 'help' || bare === '帮助') {
+    if (firstWord === '/help' || lower === 'help') {
       await this.send(chat, HELP_TEXT)
       return true
     }
-    if (firstWord === '/workspace' || lower === 'workspace'
-      || bare === '工作区' || bare === '工作区列表') {
+    if (firstWord === '/workspace' || lower === 'workspace') {
       if (rest.length > 0) await this.selectWorkspaceByRef(chat, rest)
       else await this.showWorkspaces(chat)
       return true
     }
-    if (firstWord === '/whoami' || lower === 'whoami' || bare === '我是谁') {
+    if (firstWord === '/whoami' || lower === 'whoami') {
       const who = chat.scope.kind === 'group'
         ? `群 OpenID：${chat.scope.groupOpenid}\n你的群成员 OpenID：${chat.scope.memberOpenid ?? '(未知)'}`
         : `你的 OpenID：${chat.scope.openid}`
@@ -787,23 +793,21 @@ class QQBridge {
       await this.handleHistory(chat, rest.trim())
       return true
     }
-    if (firstWord === '/session' || lower === 'session' || bare === '会话') {
+    if (firstWord === '/session' || lower === 'session') {
       await this.showWorkspaces(chat, '选择工作区查看会话：')
       return true
     }
-    if (firstWord === '/cursession' || lower === 'cursession' || bare === '会话列表' || bare === '列表') {
+    if (firstWord === '/cursession' || lower === 'cursession') {
       if (chat.workspaceId === undefined) await this.showWorkspaces(chat)
       else await this.showSessions(chat)
       return true
     }
-    if (firstWord === '/newsession' || lower === 'newsession'
-      || bare === '新建' || bare === '新会话' || bare === '新建会话') {
+    if (firstWord === '/newsession' || lower === 'newsession') {
       if (rest.length > 0) await this.createSessionByWorkspaceRef(chat, rest)
       else await this.showNewSessionWorkspaces(chat)
       return true
     }
-    if (firstWord === '/newworkspace' || firstWord === '/addworkspace'
-      || bare === '新建工作区' || bare === '添加工作区') {
+    if (firstWord === '/newworkspace' || firstWord === '/addworkspace') {
       await this.createWorkspace(chat, rest)
       return true
     }
@@ -820,7 +824,7 @@ class QQBridge {
       }
       return true
     }
-    if (firstWord === '/status' || lower === 'status' || bare === '状态') {
+    if (firstWord === '/status' || lower === 'status') {
       await this.showStatus(chat)
       return true
     }
@@ -828,8 +832,7 @@ class QQBridge {
       await this.showFileDiffByRef(chat, rest)
       return true
     }
-    if (firstWord === '/change' || firstWord === '/diff' || lower === 'change' || lower === 'diff'
-      || bare === '变更' || bare === '文件变更') {
+    if (firstWord === '/change' || firstWord === '/diff' || lower === 'change' || lower === 'diff') {
       await this.showChanges(chat, rest)
       return true
     }
@@ -838,28 +841,26 @@ class QQBridge {
       else await this.showReasoning(chat)
       return true
     }
-    if (firstWord === '/model' || firstWord === '/models' || lower === 'model' || lower === 'models'
-      || bare === '模型' || bare === '切换模型') {
+    if (firstWord === '/model' || firstWord === '/models' || lower === 'model' || lower === 'models') {
       if (rest.length > 0) await this.selectModelByRef(chat, rest)
       else await this.showModels(chat)
       return true
     }
-    if (firstWord === '/stop' || lower === 'stop' || bare === '停止') {
+    if (firstWord === '/stop' || lower === 'stop') {
       await this.stopTurn(chat)
       return true
     }
-    if (firstWord === '/unbind' || lower === 'unbind'
-      || bare === '解除绑定' || bare === '结束' || bare === '退出' || bare === '结束会话' || bare === '退出会话') {
+    if (firstWord === '/unbind' || lower === 'unbind') {
       this.unbindSession(chat)
       await this.send(chat, '已解除当前会话绑定。')
       return true
     }
-    if (firstWord === '/y' || firstWord === '/yes' || bare === '同意' || bare === '允许'
+    if (firstWord === '/y' || firstWord === '/yes'
       || ((chat.approvals?.length ?? 0) > 0 && lower === 'y')) {
       await this.answerApproval(chat, true)
       return true
     }
-    if (firstWord === '/n' || firstWord === '/no' || bare === '拒绝' || bare === '不同意'
+    if (firstWord === '/n' || firstWord === '/no'
       || ((chat.approvals?.length ?? 0) > 0 && lower === 'n')) {
       await this.answerApproval(chat, false)
       return true
@@ -952,7 +953,7 @@ class QQBridge {
     }
     const lower = text.trim().toLowerCase()
     if (browse.waitingName) {
-      if (lower === 'x' || text.trim() === '取消') {
+      if (lower === 'x') {
         chat.browse = undefined
         chat.menu = { mode: 'idle', workspaceIds: [], sessionIds: [] }
         await this.send(chat, '已取消新建工作区。')
@@ -971,13 +972,13 @@ class QQBridge {
       await this.createWorkspace(chat, target)
       return
     }
-    if (lower === 'x' || text.trim() === '取消') {
+    if (lower === 'x') {
       chat.browse = undefined
       chat.menu = { mode: 'idle', workspaceIds: [], sessionIds: [] }
       await this.send(chat, '已取消新建工作区。')
       return
     }
-    if (lower === 'u' || text.trim() === '上一级') {
+    if (lower === 'u') {
       const parent = nodePath.dirname(browse.path)
       const root = browse.root ?? nodePath.resolve(this.options.workspaceRoot)
       if (parent === browse.path || !isInsideDirectory(root, parent)) {
@@ -987,14 +988,14 @@ class QQBridge {
       await this.startWorkspaceBrowser(chat, parent)
       return
     }
-    if (lower === 's' || text.trim() === '选择' || text.trim() === '选择当前') {
+    if (lower === 's') {
       const target = browse.path
       chat.browse = undefined
       chat.menu = { mode: 'idle', workspaceIds: [], sessionIds: [] }
       await this.createWorkspace(chat, target)
       return
     }
-    if (lower === 'n' || text.trim() === '新建子目录') {
+    if (lower === 'n') {
       browse.waitingName = true
       await this.send(chat, `请输入新目录名称（不能包含 /），将创建在：\n${browse.path}`)
       return
@@ -1286,10 +1287,10 @@ class QQBridge {
   async handleModelMenu(chat, text) {
     const raw = text.trim()
     const lower = raw.toLowerCase()
-    if (lower === 'b' || lower === 'x' || raw === '返回' || raw === '取消') {
+    if (lower === 'b' || lower === 'x') {
       chat.menu = { mode: 'idle', workspaceIds: [], sessionIds: [] }
       chat.modelChoices = []
-      await this.send(chat, lower === 'x' || raw === '取消' ? '已取消模型切换。' : '已返回。')
+      await this.send(chat, lower === 'x' ? '已取消模型切换。' : '已返回。')
       return
     }
     const index = parseIndex(raw, chat.modelChoices.length)
@@ -1825,12 +1826,12 @@ class QQBridge {
   async handleHistory(chat, action) {
     const state = chat.historyState
     const normalized = action.toLowerCase()
-    if (state !== undefined && (normalized === 'next' || normalized === '下一页')) {
+    if (state !== undefined && normalized === 'next') {
       if (state.page >= state.pages.length - 1) await this.send(chat, '已经是最后一页。')
       else await this.showHistoryPage(chat, state.page + 1)
       return
     }
-    if (state !== undefined && (normalized === 'prev' || normalized === '上一页')) {
+    if (state !== undefined && normalized === 'prev') {
       if (state.page <= 0) await this.send(chat, '已经是第一页。')
       else await this.showHistoryPage(chat, state.page - 1)
       return
@@ -2060,7 +2061,7 @@ class QQBridge {
       await this.send(chat, '已取消。')
       return
     }
-    if (lower === 'b' || raw === '返回') {
+    if (lower === 'b') {
       chat.menu = { mode: 'idle', workspaceIds: [], sessionIds: [] }
       chat.repoChoices = []
       await this.send(chat, '已返回。')
@@ -2232,7 +2233,7 @@ class QQBridge {
       await this.send(chat, '已取消。')
       return
     }
-    if (lower === 'b' || raw === '返回') {
+    if (lower === 'b') {
       if (chat.changeParent !== undefined) {
         const parent = chat.changeParent
         chat.changeParent = undefined
@@ -2386,7 +2387,7 @@ class QQBridge {
       await this.send(chat, '差异上下文已失效，请重新执行 /change。')
       return
     }
-    if (lower === 'b' || raw === '返回') {
+    if (lower === 'b') {
       chat.diff = undefined
       await this.showChanges(chat, chat.changeArg)
       return
@@ -2397,7 +2398,7 @@ class QQBridge {
       await this.send(chat, '已取消。')
       return
     }
-    if (lower === 'n' || raw === '下一页' || lower === 'next') {
+    if (lower === 'n' || lower === 'next') {
       if (state.page >= state.pages.length - 1) {
         await this.send(chat, '已经是最后一页。')
         return
@@ -2405,7 +2406,7 @@ class QQBridge {
       await this.showDiffPage(chat, state.page + 1)
       return
     }
-    if (lower === 'p' || raw === '上一页' || lower === 'prev') {
+    if (lower === 'p' || lower === 'prev') {
       if (state.page <= 0) {
         await this.send(chat, '已经是第一页。')
         return
