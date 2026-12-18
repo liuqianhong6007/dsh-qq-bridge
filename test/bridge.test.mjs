@@ -978,6 +978,46 @@ test('stale menu button values are not sent to the session', async () => {
   assert.match(sent.at(-1).text, /按钮已失效/)
 })
 
+test('history can load older messages with the older button', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent, ctx } = harness
+  const user = (seq, text) => ({ type: 'user/message', seq, data: { content: [{ type: 'text', text }] } })
+  const assistant = (seq, turn, text) => ({
+    type: 'assistant/message',
+    seq,
+    data: { turn, message: { content: [{ type: 'text', text }] } },
+  })
+  const all = [
+    user(1, '最早的问题'),
+    assistant(2, 1, '最早的回答'),
+    user(3, '第二个问题'),
+    assistant(4, 2, '第二个回答'),
+    user(5, '第三个问题'),
+    assistant(6, 3, '第三个回答'),
+  ]
+  ctx.sessionController.events = async (request) => {
+    if (request.beforeSeq !== undefined) {
+      return { records: all.filter((event) => event.seq < request.beforeSeq), hasMore: false }
+    }
+    return { records: all, hasMore: true }
+  }
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '1')
+  const labels = sent.at(-1).options.keyboard.content.rows
+    .flatMap((row) => row.buttons)
+    .map((button) => button.render_data.label)
+  assert.equal(labels.includes('更早'), true)
+  await bridge.handleMessage(chat, '/history older')
+  assert.match(sent.at(-1).text, /最早的问题/)
+  assert.match(sent.at(-1).text, /最早的回答/)
+  assert.equal(chat.historyState.kind, 'older')
+  const olderLabels = sent.at(-1).options.keyboard.content.rows
+    .flatMap((row) => row.buttons)
+    .map((button) => button.render_data.label)
+  assert.equal(olderLabels.includes('较新'), true)
+})
+
 test('new session reuses the selected workspace', async () => {
   const harness = createHarness()
   const { bridge, chat, sent } = harness

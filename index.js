@@ -1589,8 +1589,9 @@ class QQBridge {
     return undefined
   }
 
-  async recentHistoryLines(chat, sessionId) {
+  async recentHistoryLines(chat, sessionId, options = {}) {
     const empty = { entries: [], model: undefined, hasMore: false, oldestSeq: undefined }
+    const includePending = options.includePending === true
     if (this.options.historyMessages <= 0) return empty
     if (chat.scope.kind === 'group' && !this.options.historyInGroup) return empty
     if (typeof this.ctx.sessionController.events !== 'function') return empty
@@ -1599,6 +1600,7 @@ class QQBridge {
       page = await this.ctx.sessionController.events({
         address: { kind: 'session', sessionId },
         maxMessages: Math.max(24, this.options.historyMessages * 4),
+        ...(options.beforeSeq === undefined ? {} : { beforeSeq: options.beforeSeq }),
       }, AbortSignal.timeout(15_000))
     } catch (error) {
       this.log('warn', `read recent history failed: ${errorMessage(error)}`)
@@ -1635,10 +1637,10 @@ class QQBridge {
     const messages = []
     events.forEach((event, index) => {
       if (event?.type === 'user/message') {
-        if (index > lastAssistantEventIndex) return
+        if (!includePending && index > lastAssistantEventIndex) return
         const text = cleanHistoryUserText(extractText(event.data?.content ?? event.data?.message?.content))
         if (text.length === 0 || isBridgeCommand(text)) return
-        messages.push({ role: 'user', text })
+        messages.push({ role: 'user', text, seq: event.seq })
         return
       }
       if (event?.type !== 'assistant/message') return
@@ -1646,16 +1648,18 @@ class QQBridge {
       if (text.length === 0) return
       const turn = Number.isInteger(event.data?.turn) ? event.data.turn : `i${index}`
       if (lastAssistantIndex.get(turn) !== index) return
-      messages.push({ role: 'assistant', text })
+      messages.push({ role: 'assistant', text, seq: event.seq })
     })
+    const entries = messages.slice(-this.options.historyMessages).map((message) => ({
+      role: message.role,
+      text: message.text,
+      seq: message.seq,
+    }))
     return {
-      entries: messages.slice(-this.options.historyMessages).map((message) => ({
-        role: message.role,
-        text: message.text,
-      })),
+      entries,
       model,
       hasMore: Boolean(page?.hasMore),
-      oldestSeq,
+      oldestSeq: Number.isInteger(entries[0]?.seq) ? entries[0].seq : oldestSeq,
     }
   }
 
@@ -1767,7 +1771,13 @@ class QQBridge {
       }
     }
     blocks.push('直接发送文字即可对话。')
-    chat.historyState = { pages: this.buildHistoryPages(blocks), page: 0 }
+    chat.historyState = {
+      pages: this.buildHistoryPages(blocks),
+      page: 0,
+      hasOlder: recent.hasMore,
+      oldestSeq: recent.oldestSeq,
+      kind: 'entry',
+    }
     await this.showHistoryPage(chat, 0)
   }
 
@@ -1817,7 +1827,10 @@ class QQBridge {
     const controls = []
     if (index > 0) controls.push({ label: '上一页', data: '/history prev' })
     if (index < total - 1) controls.push({ label: '下一页', data: '/history next' })
-    const header = total > 1 ? `**📜 会话历史（${index + 1}/${total}）**\n\n` : ''
+    if (state.hasOlder === true) controls.push({ label: '更早', data: '/history older' })
+    if (state.kind === 'older') controls.push({ label: '较新', data: '/history' })
+    const title = state.kind === 'older' ? '更早的消息' : '会话历史'
+    const header = total > 1 ? `**📜 ${title}（${index + 1}/${total}）**\n\n` : ''
     const body = `${header}${state.pages[index]}`
     if (controls.length > 0) await this.sendMenu(chat, body, [], controls)
     else await this.send(chat, body, { markdown: true })
@@ -1836,7 +1849,47 @@ class QQBridge {
       else await this.showHistoryPage(chat, state.page - 1)
       return
     }
+    if (normalized === 'older') {
+      await this.loadOlderHistory(chat)
+      return
+    }
     await this.refreshHistory(chat)
+  }
+
+  async loadOlderHistory(chat) {
+    const state = chat.historyState
+    if (state === undefined || state.hasOlder !== true || !Number.isInteger(state.oldestSeq)) {
+      await this.send(chat, '没有更早的消息。')
+      return
+    }
+    let cursor = state.oldestSeq
+    let older
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      older = await this.recentHistoryLines(chat, chat.sessionId, {
+        beforeSeq: cursor,
+        includePending: true,
+      })
+      if (older.entries.length > 0) break
+      if (older.hasMore !== true || !Number.isInteger(older.oldestSeq) || older.oldestSeq >= cursor) break
+      cursor = older.oldestSeq
+    }
+    if (older === undefined || older.entries.length === 0) {
+      await this.send(chat, '没有更早的消息。')
+      return
+    }
+    const blocks = ['📜 更早的消息：']
+    for (const entry of older.entries) {
+      blocks.push({ label: entry.role === 'user' ? '👤 你' : '🤖 DSH', text: entry.text })
+    }
+    const pages = this.buildHistoryPages(blocks)
+    chat.historyState = {
+      pages,
+      page: pages.length - 1,
+      hasOlder: older.hasMore,
+      oldestSeq: older.oldestSeq,
+      kind: 'older',
+    }
+    await this.showHistoryPage(chat, pages.length - 1)
   }
 
   historyPageLimit() {
@@ -1861,7 +1914,13 @@ class QQBridge {
         blocks.push({ label: entry.role === 'user' ? '👤 你' : '🤖 DSH', text: entry.text })
       }
     }
-    chat.historyState = { pages: this.buildHistoryPages(blocks), page: 0 }
+    chat.historyState = {
+      pages: this.buildHistoryPages(blocks),
+      page: 0,
+      hasOlder: recent.hasMore,
+      oldestSeq: recent.oldestSeq,
+      kind: 'history',
+    }
     await this.showHistoryPage(chat, 0)
   }
 
