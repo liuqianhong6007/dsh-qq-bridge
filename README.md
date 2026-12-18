@@ -7,7 +7,29 @@
 - 之后在 QQ 里发的文字会进入该 DSH 会话，助手的回复会转发回 QQ；
 - 工具授权提示会同时出现在 QQ 和 DSH GUI；任一侧处理都会同步关闭另一侧。QQ 里回复 `/y`（允许一次）或 `/n`（拒绝）。
 
-插件只使用 Host 的 `sessionController` 和 `workspaceRegistry` 服务，不修改 DSH 的会话日志格式。
+插件使用 Host 的 `sessionController`、`modelController`、`fileUploads` 和 `workspaceRegistry` 服务，不修改 DSH 的会话日志格式。
+
+## 代码结构
+
+```text
+index.js              # 插件入口：inject / apply / 实例锁
+lib/qq-bridge.js      # QQBridge 核心：QQ 收发、消息闭环、菜单同步
+lib/config.js         # 配置归一化与菜单/指令面板常量
+lib/qq-gateway.js     # QQ 开放平台 WebSocket 与 HTTP 客户端
+lib/history.js        # 最近历史、历史分页、更早历史
+lib/sessions.js       # 会话选择与新建
+lib/workspaces.js     # 工作区、目录浏览器与会话列表
+lib/models.js         # 模型目录与思考等级
+lib/changes.js        # git 状态、变更树与 diff
+lib/questions.js      # ask_user_question QQ 交互
+lib/attachments.js    # QQ 图片/文件附件上传
+lib/approvals.js      # 审批交互
+lib/format.js         # 文本分片、消息提取与时间格式化
+lib/diff.js           # diff 格式化与分页纯函数
+lib/utils.js          # 通用纯函数
+```
+
+各功能模块通过 mixin 方式挂到 `QQBridge` 原型上，入口仍然只导出 `inject`、`apply` 以及测试需要的辅助常量。
 
 ## 安装
 
