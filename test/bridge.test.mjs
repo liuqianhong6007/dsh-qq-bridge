@@ -220,6 +220,151 @@ test('long assistant replies can continue with /more', async () => {
   assert.doesNotMatch(sent.slice(before).map((message) => message.text).join('\n'), /已省略/)
 })
 
+test('assistant image blocks are sent to QQ as rich media', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent, ctx, gateway } = harness
+  const uploads = []
+  const media = []
+  ctx.sessionController.attachment = async () => ({ data: Buffer.from('png-bytes').toString('base64') })
+  gateway.uploadMedia = async (scope, upload) => {
+    uploads.push(upload)
+    return { file_info: 'image-info' }
+  }
+  gateway.sendMedia = async (scope, fileInfo) => {
+    media.push(fileInfo)
+    return { id: 'm1' }
+  }
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, 'hi')
+  bridge.onSessionEvent({ id: 's1' }, {
+    type: 'assistant/message',
+    data: {
+      message: {
+        content: [
+          { type: 'text', text: '看这张图' },
+          { type: 'image', attachment: { mediaType: 'image/png', name: 'shot.png' } },
+        ],
+      },
+    },
+  })
+  bridge.onSessionEvent({ id: 's1' }, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+  await chat.sendChain
+  assert.equal(uploads.length, 0)
+  assert.equal(chat.pendingAttachments.length, 1)
+  assert.match(sent.at(-1).text, /\/attach 1/)
+  await bridge.handleMessage(chat, '/attach 1')
+  for (let attempt = 0; attempt < 50 && media.length === 0; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  assert.equal(uploads.length, 1)
+  assert.equal(uploads[0].fileType, 1)
+  assert.equal(media[0], 'image-info')
+})
+
+test('assistant replies with local Markdown file links send the files to QQ', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent, workspace, gateway } = harness
+  const dir = await fsp.mkdtemp(path.join(tmpdir(), 'qq-link-'))
+  const file = path.join(dir, 'report.png')
+  try {
+    await fsp.writeFile(file, 'fake-image')
+    workspace.path = dir
+    const uploads = []
+    const media = []
+    gateway.uploadMedia = async (scope, upload) => {
+      uploads.push(upload)
+      return { file_info: 'link-info' }
+    }
+    gateway.sendMedia = async (scope, fileInfo) => {
+      media.push(fileInfo)
+      return { id: 'm1' }
+    }
+    await bridge.handleMessage(chat, 'hi')
+    await bridge.handleMessage(chat, '1')
+    await bridge.handleMessage(chat, '1')
+    await bridge.handleMessage(chat, 'hi')
+    bridge.onSessionEvent({ id: 's1' }, {
+      type: 'assistant/message',
+      data: { message: { content: [{ type: 'text', text: `[下载报告](<${file}>)` }] } },
+    })
+    bridge.onSessionEvent({ id: 's1' }, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+    await chat.sendChain
+    assert.equal(uploads.length, 0)
+    assert.equal(chat.pendingAttachments.length, 1)
+    assert.match(sent.at(-1).text, /\/attach 1/)
+    assert.match(sent.at(-1).text, /下载报告（report\.png）/)
+    await bridge.handleMessage(chat, '/attach 1')
+    for (let attempt = 0; attempt < 50 && media.length === 0; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    assert.equal(uploads.length, 1)
+    assert.equal(uploads[0].fileType, 1)
+    assert.equal(media[0], 'link-info')
+  } finally {
+    await fsp.rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('multiple reply attachments are listed with descriptions and selected individually', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent, workspace, gateway } = harness
+  const dir = await fsp.mkdtemp(path.join(tmpdir(), 'qq-multi-'))
+  const first = path.join(dir, 'one.png')
+  const second = path.join(dir, 'two.png')
+  try {
+    await fsp.writeFile(first, 'one')
+    await fsp.writeFile(second, 'two')
+    workspace.path = dir
+    const uploads = []
+    const media = []
+    gateway.uploadMedia = async (scope, upload) => {
+      uploads.push(upload)
+      return { file_info: 'multi-info' }
+    }
+    gateway.sendMedia = async (scope, fileInfo) => {
+      media.push(fileInfo)
+      return { id: 'm1' }
+    }
+    await bridge.handleMessage(chat, 'hi')
+    await bridge.handleMessage(chat, '1')
+    await bridge.handleMessage(chat, '1')
+    await bridge.handleMessage(chat, 'hi')
+    bridge.onSessionEvent({ id: 's1' }, {
+      type: 'assistant/message',
+      data: {
+        message: {
+          content: [{ type: 'text', text: `[一张](<${first}>)\n[二张](<${second}>)` }],
+        },
+      },
+    })
+    bridge.onSessionEvent({ id: 's1' }, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+    await chat.sendChain
+    assert.equal(uploads.length, 0)
+    assert.equal(chat.pendingAttachments.length, 2)
+    assert.match(sent.at(-1).text, /一张（one\.png）/)
+    assert.match(sent.at(-1).text, /二张（two\.png）/)
+    assert.match(sent.at(-1).text, /\/attach 1/)
+    assert.match(sent.at(-1).text, /\/attach 2/)
+
+    await bridge.handleMessage(chat, '/attach 1')
+    for (let attempt = 0; attempt < 50 && media.length < 1; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    assert.equal(uploads.length, 1)
+
+    await bridge.handleMessage(chat, '/attach 2')
+    for (let attempt = 0; attempt < 50 && media.length < 2; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
+    assert.equal(uploads.length, 2)
+    assert.equal(media.length, 2)
+  } finally {
+    await fsp.rm(dir, { recursive: true, force: true })
+  }
+})
+
 test('markdown send failure falls back to plain text', async () => {
   const harness = createHarness()
   const { bridge, chat, sent, gateway } = harness
