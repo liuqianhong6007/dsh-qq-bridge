@@ -5,6 +5,7 @@
 - 在 QQ 私聊或群里 `@机器人`，用编号菜单选择工作区；
 - 再选择该工作区下的现有会话，或新建会话；
 - 之后在 QQ 里发的文字会进入该 DSH 会话，助手的回复会转发回 QQ；
+- 助手回复过长时会分多条发送，超过 5 段后在最后一条提供「继续」按钮，也可以回复 `/more` 继续；
 - 工具授权提示会同时出现在 QQ 和 DSH GUI；任一侧处理都会同步关闭另一侧。QQ 里回复 `/y`（允许一次）或 `/n`（拒绝）。
 
 插件使用 Host 的 `sessionController`、`modelController`、`fileUploads` 和 `workspaceRegistry` 服务，不修改 DSH 的会话日志格式。

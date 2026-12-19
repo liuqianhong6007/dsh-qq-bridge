@@ -192,6 +192,34 @@ test('assistant output is buffered and sent on turn/end', async () => {
   assert.equal(sent.at(-1).markdown, true)
 })
 
+test('long assistant replies can continue with /more', async () => {
+  const harness = createHarness({ config: { maxReplyChars: 200 } })
+  const { bridge, chat, sent } = harness
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, 'hi')
+  const before = sent.length
+  bridge.onSessionEvent({ id: 's1' }, {
+    type: 'assistant/message',
+    data: { message: { content: [{ type: 'text', text: '长回答'.repeat(500) }] } },
+  })
+  bridge.onSessionEvent({ id: 's1' }, { type: 'turn/end', data: { reason: { kind: 'completed' } } })
+  await chat.sendChain
+  const first = sent.slice(before)
+  assert.equal(first.length, 5)
+  assert.doesNotMatch(first.at(-1).text, /已省略/)
+  const labels = first.at(-1).options.keyboard.content.rows
+    .flatMap((row) => row.buttons)
+    .map((button) => button.render_data.label)
+  assert.equal(labels.includes('继续'), true)
+  assert.equal(chat.replyContinuation.parts.length > 0, true)
+  await bridge.handleMessage(chat, '/more')
+  await chat.sendChain
+  assert.equal(chat.replyContinuation, undefined)
+  assert.doesNotMatch(sent.slice(before).map((message) => message.text).join('\n'), /已省略/)
+})
+
 test('markdown send failure falls back to plain text', async () => {
   const harness = createHarness()
   const { bridge, chat, sent, gateway } = harness
