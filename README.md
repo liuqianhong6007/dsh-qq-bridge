@@ -132,7 +132,7 @@ node scripts/check-gateway.mjs <AppID> <ClientSecret>
 | `/thinking`（思考等级） | 查看当前模型支持的思考等级并切换，例如 `/thinking high` |
 | `/permission`（权限预设） | 查看当前权限预设并切换，例如 `/permission workspace-write` |
 | `/stop`（停止） | 请求停止当前回合 |
-| `/unbind`（解除绑定） | 解除 QQ 侧的会话绑定，不结束 DSH 会话 |
+| `/unbind`（解除绑定） | 解除 QQ 侧的会话绑定并清空当前工作区/变更上下文，不结束 DSH 会话 |
 | `/whoami`（我是谁） | 查看自己的 OpenID / 群 OpenID |
 | `/help`（帮助） | 命令帮助 |
 | `/y`、`/n` | 允许一次 / 拒绝待审批的工具调用 |

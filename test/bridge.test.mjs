@@ -1273,6 +1273,40 @@ test('workspace session list marks the current session after choosing a workspac
   assert.match(sent.at(-1).text, /💬 修登录[^\n]*✅/)
 })
 
+test('unbinding clears the previous workspace and change context', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent } = harness
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '1')
+  assert.equal(chat.workspaceId, 'w1')
+  await bridge.handleMessage(chat, '/unbind')
+  assert.equal(chat.workspaceId, undefined)
+  await bridge.handleMessage(chat, '/change')
+  assert.match(sent.at(-1).text, /当前没有选择工作区/)
+})
+
+test('unbinding cancels pending approvals from the previous session', async () => {
+  const harness = createHarness()
+  const { bridge, chat } = harness
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '1')
+  let outcome
+  const pending = bridge.onApproval(
+    { agent: { id: 's1' }, toolName: 'bash' },
+    () => Promise.resolve('unavailable'),
+  ).then((value) => {
+    outcome = value
+  })
+  await chat.sendChain
+  assert.equal(chat.approvals.length, 1)
+  await bridge.handleMessage(chat, '/unbind')
+  await pending
+  assert.equal(chat.approvals.length, 0)
+  assert.equal(outcome, 'cancelled')
+})
+
 test('workspace list only marks the workspace of the bound session', async () => {
   const harness = createHarness()
   const { bridge, chat, sent } = harness
