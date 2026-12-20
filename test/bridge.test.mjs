@@ -815,7 +815,7 @@ test('reasoning command lists and switches thinking levels', async () => {
   assert.equal(selected.reasoningEffort, 'high')
   assert.equal(chat.reasoningEffort, 'high')
   await bridge.handleMessage(chat, '/status')
-  assert.match(sent.at(-1).text, /思考等级：high/)
+  assert.match(decodeURIComponent(sent.at(-1).text), /思考等级：high/)
 })
 
 test('/status shows the current directory and branch with icons', async () => {
@@ -832,12 +832,16 @@ test('/status shows the current directory and branch with icons', async () => {
   await bridge.handleMessage(chat, '1')
   await bridge.handleMessage(chat, '/status')
   const text = sent.at(-1).text
-  assert.match(text, /💬 会话：修登录/)
-  assert.match(text, /⚪ 状态：空闲/)
-  assert.match(text, /🤖 模型：p \/ m/)
-  assert.match(text, /🧠 思考等级：/)
-  assert.match(text, /📂 当前目录：\/tmp\/status-repo/)
-  assert.match(text, /🌿 当前分支：feature\/status\.\.\.origin\/feature\/status/)
+  const visible = decodeURIComponent(text)
+  assert.match(visible, /💬 会话：修登录/)
+  assert.match(visible, /⚪ 状态：空闲/)
+  assert.match(visible, /🤖 模型：p \/ m/)
+  assert.match(visible, /🧠 思考等级：/)
+  assert.match(visible, /\/model/)
+  assert.match(visible, /\/thinking/)
+  assert.match(text, /qqbot-cmd-input/)
+  assert.match(visible, /📂 当前目录：\/tmp\/status-repo/)
+  assert.match(visible, /🌿 当前分支：feature\/status\.\.\.origin\/feature\/status/)
   assert.deepEqual(calls.at(-1), { args: ['status', '--short', '--branch'], cwd: '/tmp/status-repo' })
 })
 
@@ -860,14 +864,14 @@ test('/status prefers the session working directory and omits missing branch', a
   await bridge.handleMessage(chat, '1')
   await bridge.handleMessage(chat, '/status')
   const text = sent.at(-1).text
-  assert.match(text, /📂 当前目录：\/tmp\/status-worktree/)
-  assert.doesNotMatch(text, /当前分支/)
+  assert.match(decodeURIComponent(text), /📂 当前目录：\/tmp\/status-worktree/)
+  assert.doesNotMatch(decodeURIComponent(text), /当前分支/)
   assert.equal(seenCwd, '/tmp/status-worktree')
 
   bridge.runGit = async () => { throw new Error('not a git repository') }
   await bridge.handleMessage(chat, '/status')
-  assert.match(sent.at(-1).text, /📂 当前目录：\/tmp\/status-worktree/)
-  assert.doesNotMatch(sent.at(-1).text, /当前分支/)
+  assert.match(decodeURIComponent(sent.at(-1).text), /📂 当前目录：\/tmp\/status-worktree/)
+  assert.doesNotMatch(decodeURIComponent(sent.at(-1).text), /当前分支/)
 })
 
 test('model catalog can come from modelController', async () => {
@@ -915,8 +919,9 @@ test('entering a session shows its current model and reasoning effort', async ()
   await bridge.handleMessage(chat, 'hi')
   await bridge.handleMessage(chat, '1')
   await bridge.handleMessage(chat, '1')
-  assert.match(sent.at(-1).text, /模型：m（p）/)
-  assert.match(sent.at(-1).text, /思考等级：high/)
+  const statusText = decodeURIComponent(sent.at(-1).text)
+  assert.match(statusText, /模型：m（p）/)
+  assert.match(statusText, /思考等级：high/)
 })
 
 test('entering a session shows its directory and current branch', async () => {
@@ -1214,8 +1219,10 @@ test('/status shows the permission preset', async () => {
   assert.match(sent.at(-1).text, /权限预设：workspace-write/)
   assert.doesNotMatch(sent.at(-1).text, /审核策略/)
   await bridge.handleMessage(chat, '/status')
-  assert.match(sent.at(-1).text, /权限预设：workspace-write/)
-  assert.doesNotMatch(sent.at(-1).text, /审核策略/)
+  const statusText = decodeURIComponent(sent.at(-1).text)
+  assert.match(statusText, /权限预设：workspace-write/)
+  assert.match(statusText, /\/permission/)
+  assert.doesNotMatch(statusText, /审核策略/)
 })
 
 test('permission command lists and switches permission presets', async () => {
