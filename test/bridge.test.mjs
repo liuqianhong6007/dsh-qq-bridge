@@ -1327,6 +1327,78 @@ test('workspace list only marks the workspace of the bound session', async () =>
   assert.doesNotMatch(sent.at(-1).text, /✅/)
 })
 
+test('/jobs lists background tasks, shows output, and can stop a running task', async () => {
+  const harness = createHarness()
+  const { bridge, chat, sent, ctx } = harness
+  const calls = []
+  const jobs = [
+    {
+      id: 'bash-aaa', kind: 'bash', label: 'npm test', owner: 's1', status: 'running',
+      progress: '2/3', startedAt: Date.now() - 5000, output: { total: 20, earliest: 0 },
+    },
+    {
+      id: 'bash-bbb', kind: 'bash', label: 'build', owner: 's1', status: 'completed',
+      startedAt: Date.now() - 20000, finishedAt: Date.now() - 10000, exitCode: 0,
+      output: { total: 0, earliest: 0 },
+    },
+    {
+      id: 'bash-ccc', kind: 'bash', label: 'broken', owner: 's1', status: 'completed',
+      startedAt: Date.now() - 30000, finishedAt: Date.now() - 20000, exitCode: 1,
+      output: { total: 0, earliest: 0 },
+    },
+  ]
+  const service = {
+    list: async (caller) => {
+      calls.push(['list', caller])
+      return jobs
+    },
+    get: async (id, caller) => {
+      calls.push(['get', id, caller])
+      const job = jobs.find((item) => item.id === id)
+      if (job === undefined) throw new Error('not found')
+      return job
+    },
+    readAt: async (id, from, caller) => {
+      calls.push(['readAt', id, from, caller])
+      return { chunks: [{ text: 'hello from job\n' }], next: 15, lossy: false }
+    },
+    kill: async (id, caller, reason) => {
+      calls.push(['kill', id, caller, reason])
+      return 'requested'
+    },
+  }
+  const originalGet = ctx.get
+  ctx.get = (name) => (name === 'jobs' ? service : originalGet(name))
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '1')
+
+  await bridge.handleMessage(chat, '/jobs')
+  let text = sent.at(-1).text
+  assert.match(text, /后台任务：3 个（1 个运行中）/)
+  assert.match(decodeURIComponent(text), /npm test/)
+  assert.match(decodeURIComponent(text), /运行中/)
+  assert.match(decodeURIComponent(text), /2\/3/)
+  assert.match(decodeURIComponent(text), /\/jobs bash-aaa/)
+  assert.equal(calls[0][0], 'list')
+  assert.equal(calls[0][1], 's1')
+
+  await bridge.handleMessage(chat, '/jobs bash-aaa')
+  text = sent.at(-1).text
+  assert.match(text, /后台任务/)
+  assert.match(text, /hello from job/)
+  assert.match(decodeURIComponent(text), /\/jobs stop bash-aaa/)
+
+  await bridge.handleMessage(chat, '/jobs stop bash-aaa')
+  assert.match(sent.at(-1).text, /已请求停止后台任务/)
+  assert.deepEqual(calls.at(-1), ['kill', 'bash-aaa', 's1', 'cancelled from QQ'])
+
+  await bridge.handleMessage(chat, '/status')
+  const visible = decodeURIComponent(sent.at(-1).text)
+  assert.match(visible, /后台任务：1 个运行中 \/ 共 3 个/)
+  assert.match(visible, /\/jobs/)
+})
+
 test('new session reuses the selected workspace', async () => {
   const harness = createHarness()
   const { bridge, chat, sent } = harness
