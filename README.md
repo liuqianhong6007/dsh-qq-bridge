@@ -20,6 +20,7 @@ lib/config.js         # 配置归一化与菜单/指令面板常量
 lib/qq-gateway.js     # QQ 开放平台 WebSocket 与 HTTP 客户端
 lib/history.js        # 最近历史、历史分页、更早历史
 lib/sessions.js       # 会话选择与新建
+lib/forks.js          # 分叉节点列表与分叉会话
 lib/workspaces.js     # 工作区、目录浏览器与会话列表
 lib/models.js         # 模型目录与思考等级
 lib/changes.js        # git 状态、变更树与 diff
@@ -100,7 +101,7 @@ node scripts/check-gateway.mjs <AppID> <ClientSecret>
 - `environment: sandbox` 会改用沙箱 API 与网关地址。
 - `buttons: true`（默认）会给工作区/会话菜单挂载 QQ 指令按钮（按钮点击等于发送对应序号或命令）；需要 Markdown 通道，平台不支持时自动退回纯文本菜单。按钮使用指令按钮，不依赖 `INTERACTION_CREATE` 回调。条目按钮每行 2 个并带与菜单一致的序号，底部单独一行放“新建 / 返回 / 刷新”等操作。
 - `menus: true`（默认）会在连接成功后自动创建/更新单聊底部自定义菜单，以及单聊/群聊指令面板；已存在且内容一致时跳过创建，平台不支持时只记录警告，不影响正常聊天。
-- `bottomMenu` 控制单聊底部自定义菜单，放最常用的「会话 / 变更 / 状态 / 解绑」；`commandPanel` 控制指令面板（它也是输入 `/` 时快捷指令和群聊面板的数据源），C2C 与群聊的指令面板名称使用英文命令：workspace/session/newsession/newworkspace/status/change/jobs/model/thinking/permission/help/unbind，描述用中文。工作区菜单的键盘不再放“新建工作区”，统一走面板快捷指令或 `/newworkspace`；退出会话也在面板里，或直接 `/unbind`。
+- `bottomMenu` 控制单聊底部自定义菜单，放最常用的「会话 / 变更 / 状态 / 解绑」；`commandPanel` 控制指令面板（它也是输入 `/` 时快捷指令和群聊面板的数据源），C2C 与群聊的指令面板名称使用英文命令：workspace/session/newsession/fork/newworkspace/status/change/jobs/model/thinking/permission/help/unbind，描述用中文。工作区菜单的键盘不再放“新建工作区”，统一走面板快捷指令或 `/newworkspace`；退出会话也在面板里，或直接 `/unbind`。
 - `workspaceCreate` 控制私聊里的 `/newworkspace`：不带参数时打开**目录浏览器**；只写名称时在 `workspaceRoot` 下创建；写绝对路径时必须位于 `workspaceRoot` 之内（含符号链接逃逸检查），否则拒绝。目录不存在时会递归创建，然后在 DSH 中注册并进入该工作区；群聊中被拒绝。`workspaceRoot` 支持 `~/...`，留空时默认 `~/projects`。
 - `instanceLock: true`（默认）会按 AppID 在 `lockDir`（默认 `~/.dsh/qq-bridge-locks`）下加本机锁，同一台机器重复启动同一个机器人会拒绝连接，死进程的锁会自动清理。它**不跨机器协调**；跨环境请为每个环境使用不同的机器人，或把 `lockDir` 指向共享文件系统（共享盘/同步盘不作为强保证）。
 - `historyMessages`（默认 4）会在选中现有会话时只读取最近 4 条 user/assistant 消息；不返回会话开头；只保留每轮最后一条助手回复；最新一条还没有助手回复的用户消息不会回放，已回答的用户提问都会保留；过滤插件命令、`<system-reminder>` 和 `Time sampled...` 等运行时上下文行；历史消息不截断，始终按 Markdown 渲染；`/history` 会重新读取会话，所以未回答的提问在被回答后会出现；历史页会先用满 5 条被动回复（约 `5 × maxReplyChars`），超过后才出现下一页（也可用历史消息底部的上一页/下一页按钮）；有更早记录时会出现「更早」按钮，每次继续向前读取 `historyMessages` 条消息，加载后可用「较新」回到最新；分页按消息边界切分，首页带 `👤 你` / `🤖 DSH` 标签，后续页不再重复这些标签；`historyInGroup` 默认 `false`，群聊不展示历史，避免把私聊上下文发到群里。进入或新建会话时的第一条提示会显示当前模型、思考等级和权限预设；同时显示当前所在目录，以及该目录的 git 分支（如果有的话）。目录优先取会话的工作目录，其次取工作区目录；非 git 仓库或处于分离 HEAD 时不显示分支。
@@ -121,6 +122,7 @@ node scripts/check-gateway.mjs <AppID> <ClientSecret>
 | `/cursession`（当前会话） | 列出当前工作区会话，每页 10 个，可翻页；会话名可点击预填 `/use 会话ID` |
 | `/session`（会话） | 先选择工作区，再分页查看该工作区的会话 |
 | `/newsession`（新建会话） | 先选择工作区再新建会话；也支持 `/newsession <工作区名称/路径/ID>` |
+| `/fork`（分叉） | 列出当前会话已完成的轮次节点（最新在前，每页 10 个），每个节点显示轮次、提问与最终回复摘要；点击节点或发送 `/fork <序号>` 后调用 DSH 的 `sessionController.fork` 在该节点分叉出一个独立的新会话并直接进入，子会话标题沿用桌面端规则递增（如 `标题 (1)`）；`/fork next` / `/fork prev` 翻页，切换会话后节点缓存失效 |
 | `/newworkspace`（新建工作区） | 打开可点击的目录浏览器（仅私聊）：点击目录进入，`u` 上一级，`s` 选择当前目录，`n` 新建子目录，`x` 取消 |
 | `/newworkspace <名称>` | 在 `workspaceRoot` 下新建并进入工作区（目录不存在时自动创建，仅私聊） |
 | `/newworkspace <根目录内绝对路径>` | 在 `workspaceRoot` 之内的指定路径新建并进入工作区 |

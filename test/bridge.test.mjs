@@ -5,6 +5,12 @@ import { homedir, tmpdir } from 'node:os'
 import path from 'node:path'
 
 import { QQ_MENU_ITEMS, QQ_PANEL_ITEMS, QQBridge, normalizeConfig } from '../index.js'
+import { nextForkTitle } from '../lib/forks.js'
+
+/** Decode the URL-encoded `show` attributes of qqbot-cmd-input tags for readable assertions. */
+function decoded(text) {
+  return text.replace(/show="([^"]*)"/g, (_, value) => `show="${decodeURIComponent(value)}"`)
+}
 
 function createHarness(overrides = {}) {
   const sent = []
@@ -2106,4 +2112,208 @@ test('group messages are ignored when only the user allowlist is configured', as
   await new Promise((resolve) => setTimeout(resolve, 10))
   assert.equal(harness.bridge.chats.size, 0)
   assert.equal(harness.sent.length, 0)
+})
+
+
+test('/fork lists completed turn nodes newest first with prompts and replies', async () => {
+  const { bridge, chat, sent, ctx } = createHarness()
+  const ev = (seq, type, data) => ({ type: 'event', event: { seq, type, data } })
+  const log = [
+    ev(0, 'turn/start', { turn: 1 }),
+    ev(1, 'user/message', { content: [{ type: 'text', text: '修登录' }] }),
+    ev(2, 'assistant/message', { turn: 1, message: { content: [{ type: 'text', text: '先看代码' }] } }),
+    ev(3, 'assistant/message', { turn: 1, message: { content: [{ type: 'text', text: '登录已修好' }] } }),
+    ev(4, 'turn/end', { turn: 1, reason: { kind: 'completed' } }),
+    ev(5, 'turn/start', { turn: 2 }),
+    ev(6, 'user/message', { content: [{ type: 'text', text: '写文档' }] }),
+    ev(7, 'assistant/message', { turn: 2, message: { content: [{ type: 'text', text: '文档写完了' }] } }),
+    ev(8, 'turn/end', { turn: 2, reason: { kind: 'completed' } }),
+    ev(9, 'turn/start', { turn: 3 }),
+    ev(10, 'user/message', { content: [{ type: 'text', text: '正在处理的问题' }] }),
+    ev(11, 'assistant/message', { turn: 3, message: { content: [{ type: 'text', text: '处理中' }] } }),
+  ]
+  const requests = []
+  ctx.sessionController.fork = async () => ({ sessionId: 's-fork' })
+  ctx.sessionController.events = async (request) => {
+    requests.push(request)
+    return { records: log, hasMore: false }
+  }
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '/fork')
+  const text = sent.at(-1).text
+  assert.match(text, /分叉节点/)
+  const shown = decoded(text)
+  assert.match(shown, /🍴 第2轮：写文档 → 文档写完了/)
+  assert.match(shown, /🍴 第1轮：修登录 → 登录已修好/)
+  assert.doesNotMatch(shown, /#\d+/)
+  assert.doesNotMatch(shown, /正在处理的问题/)
+  assert.doesNotMatch(shown, /先看代码/)
+  assert.match(text, /text="%2Ffork%201"/)
+  assert.match(text, /text="%2Ffork%202"/)
+  assert.equal(chat.forkState.nodes.length, 2)
+  assert.equal(requests[0].address.sessionId, 's1')
+})
+
+test('/fork <序号> forks at the chosen completed node and enters the child', async () => {
+  const { bridge, chat, sent, ctx, sessions, prompts } = createHarness()
+  const ev = (seq, type, data) => ({ type: 'event', event: { seq, type, data } })
+  ctx.sessionController.events = async () => ({
+    records: [
+      ev(0, 'turn/start', { turn: 1 }),
+      ev(1, 'user/message', { content: [{ type: 'text', text: '第一轮问题' }] }),
+      ev(2, 'assistant/message', { turn: 1, message: { content: [{ type: 'text', text: '第一轮回答' }] } }),
+      ev(3, 'turn/end', { turn: 1, reason: { kind: 'completed' } }),
+      ev(4, 'turn/start', { turn: 2 }),
+      ev(5, 'user/message', { content: [{ type: 'text', text: '第二轮问题' }] }),
+      ev(6, 'assistant/message', { turn: 2, message: { content: [{ type: 'text', text: '第二轮回答' }] } }),
+      ev(7, 'turn/end', { turn: 2, reason: { kind: 'completed' } }),
+    ],
+    hasMore: false,
+  })
+  const forks = []
+  const renames = []
+  ctx.sessionController.fork = async (request) => {
+    forks.push(request)
+    // Like DSH: the child first inherits the source's title, then the caller renames it.
+    sessions.push({ sessionId: 's-fork', updatedAt: Date.now(), running: false, blank: false, projections: { values: { title: '修登录' } } })
+    return { sessionId: 's-fork' }
+  }
+  ctx.sessionController.rename = async (request) => {
+    renames.push(request)
+    const child = sessions.find((item) => item.sessionId === request.sessionId)
+    if (child !== undefined) child.projections = { values: { title: request.title } }
+    return { title: request.title, seq: 1 }
+  }
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '/fork')
+  await bridge.handleMessage(chat, '/fork 2')
+  assert.deepEqual(forks, [{ sessionId: 's1', atSeq: 3 }])
+  assert.deepEqual(renames, [{ sessionId: 's-fork', title: '修登录 (1)' }])
+  assert.equal(chat.sessionId, 's-fork')
+  assert.equal(chat.sessionTitle, '修登录 (1)')
+  assert.equal(chat.workspaceId, 'w1')
+  assert.equal(chat.forkState, undefined)
+  assert.match(sent.at(-2).text, /已从第 1 轮分叉出新会话/)
+  assert.match(sent.at(-1).text, /已进入会话「修登录 \(1\)」/)
+  // The new child is a normal bound session: prompts go to it.
+  await bridge.handleMessage(chat, '继续这个方向')
+  assert.equal(prompts.at(-1).sessionId, 's-fork')
+})
+
+test('/fork explains when the session has no completed turns or the node is unavailable', async () => {
+  const { bridge, chat, sent, ctx } = createHarness()
+  ctx.sessionController.events = async () => ({ records: [], hasMore: false })
+  ctx.sessionController.fork = async () => {
+    const error = new Error('unavailable')
+    error.code = 'session/fork-unavailable'
+    throw error
+  }
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '/fork')
+  assert.match(sent.at(-1).text, /还没有已完成的轮次/)
+  const ev = (seq, type, data) => ({ type: 'event', event: { seq, type, data } })
+  ctx.sessionController.events = async () => ({
+    records: [
+      ev(0, 'turn/start', { turn: 1 }),
+      ev(1, 'user/message', { content: [{ type: 'text', text: '问题' }] }),
+      ev(2, 'assistant/message', { turn: 1, message: { content: [{ type: 'text', text: '回答' }] } }),
+      ev(3, 'turn/end', { turn: 1, reason: { kind: 'completed' } }),
+    ],
+    hasMore: false,
+  })
+  await bridge.handleMessage(chat, '/fork')
+  await bridge.handleMessage(chat, '/fork 1')
+  assert.match(sent.at(-1).text, /该节点已不可分叉/)
+  assert.equal(chat.sessionId, 's1')
+})
+
+test('fork nodes paginate and stale node selections do not leak across sessions', async () => {
+  const { bridge, chat, sent, ctx, sessions } = createHarness()
+  const ev = (seq, type, data) => ({ type: 'event', event: { seq, type, data } })
+  const records = []
+  let seq = 0
+  for (let turn = 1; turn <= 12; turn += 1) {
+    records.push(ev(seq++, 'turn/start', { turn }))
+    records.push(ev(seq++, 'user/message', { content: [{ type: 'text', text: `第${turn}个问题` }] }))
+    records.push(ev(seq++, 'assistant/message', { turn, message: { content: [{ type: 'text', text: `第${turn}个回答` }] } }))
+    records.push(ev(seq++, 'turn/end', { turn, reason: { kind: 'completed' } }))
+  }
+  ctx.sessionController.events = async () => ({ records, hasMore: false })
+  ctx.sessionController.fork = async () => ({ sessionId: 's-fork' })
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '/fork')
+  const menuText = () => decoded(sent.slice(-3).map((entry) => entry.text).join(''))
+  const menu = menuText()
+  assert.match(menu, /第 1\/2 页/)
+  assert.match(menu, /🍴 第12轮：第12个问题/)
+  assert.doesNotMatch(menu, /第1个问题/)
+  await bridge.handleMessage(chat, '/fork next')
+  const second = menuText()
+  assert.match(second, /第 2\/2 页/)
+  assert.match(second, /🍴 第1轮：第1个问题/)
+  const controls = sent.at(-1).options.keyboard.content.rows.flatMap((row) => row.buttons)
+  assert.ok(controls.some((button) => button.action.data === '/fork prev'))
+  await bridge.handleMessage(chat, '/fork prev')
+  assert.match(menuText(), /第 1\/2 页/)
+  // Switching sessions discards the cached node list.
+  await bridge.handleMessage(chat, '/use s2')
+  assert.equal(chat.forkState, undefined)
+  const forks = []
+  ctx.sessionController.fork = async (request) => {
+    forks.push(request)
+    return { sessionId: 's-child-2' }
+  }
+  await bridge.handleMessage(chat, '/fork 1')
+  assert.equal(forks[0].sessionId, 's2')
+  assert.equal(forks[0].atSeq, records.at(-1).event.seq)
+})
+
+test('nextForkTitle increments numbered titles or appends (1)', () => {
+  assert.equal(nextForkTitle('修登录', new Set()), '修登录 (1)')
+  assert.equal(nextForkTitle('修登录 (1)', new Set()), '修登录 (2)')
+  assert.equal(nextForkTitle('修登录（2）', new Set()), '修登录（3）')
+  assert.equal(nextForkTitle('修登录', new Set(['修登录 (1)', '修登录 (2)'])), '修登录 (3)')
+})
+
+
+test('fork nodes assemble completed turns across event pages in chronological order', async () => {
+  const { bridge, chat, sent, ctx } = createHarness()
+  const ev = (seq, type, data) => ({ type: 'event', event: { seq, type, data } })
+  const log = [
+    ev(0, 'turn/start', { turn: 1 }),
+    ev(1, 'user/message', { content: [{ type: 'text', text: '第一页的问题' }] }),
+    ev(2, 'assistant/message', { turn: 1, message: { content: [{ type: 'text', text: '第一页的回答' }] } }),
+    ev(3, 'turn/end', { turn: 1, reason: { kind: 'completed' } }),
+    ev(4, 'turn/start', { turn: 2 }),
+    ev(5, 'user/message', { content: [{ type: 'text', text: '跨页的问题' }] }),
+    ev(6, 'assistant/message', { turn: 2, message: { content: [{ type: 'text', text: '跨页的回答' }] } }),
+    ev(7, 'turn/end', { turn: 2, reason: { kind: 'completed' } }),
+  ]
+  const pages = []
+  ctx.sessionController.events = async (request) => {
+    if (request.beforeSeq === undefined) {
+      pages.push(request)
+      return { records: log.slice(4), hasMore: true }
+    }
+    pages.push(request)
+    return { records: log.slice(0, request.beforeSeq), hasMore: false }
+  }
+  ctx.sessionController.fork = async () => ({ sessionId: 's-fork' })
+  await bridge.handleMessage(chat, 'hi')
+  await bridge.handleMessage(chat, '1')
+  await bridge.handleMessage(chat, '1')
+  pages.length = 0
+  await bridge.handleMessage(chat, '/fork')
+  assert.deepEqual(pages.map((request) => request.beforeSeq), [undefined, 4])
+  const text = decoded(sent.slice(-3).map((entry) => entry.text).join(''))
+  assert.match(text, /🍴 第2轮：跨页的问题 → 跨页的回答/)
+  assert.match(text, /🍴 第1轮：第一页的问题 → 第一页的回答/)
 })
